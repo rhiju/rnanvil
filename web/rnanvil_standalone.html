@@ -1743,7 +1743,10 @@ window.RNANVIL_LIB = {
     const em = $("eternaMsg"); if (em) em.textContent = "";
     const ls = $("libSearch"); if (ls) ls.value = "";
     const lr = $("libResults"); if (lr) { lr.classList.add("hidden"); lr.innerHTML = ""; }
-    const lm = $("libMsg"); if (lm && !IS_FILE_URL) lm.textContent = LIB_MSG_DEFAULT;
+    // Where the fetch box is hidden, the gating block below owns this line and
+    // explains why live lookup is unavailable; do not overwrite it with the
+    // generic hint. (The startup preset load runs after that block.)
+    const lm = $("libMsg"); if (lm && ETERNA_CORS_OK) lm.textContent = LIB_MSG_DEFAULT;
     const im = $("importText"); if (im) im.value = "";
     const ims = $("importMsg"); if (ims) ims.textContent = "";
   }

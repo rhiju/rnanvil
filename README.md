@@ -34,27 +34,26 @@ Across the **full 28,085-puzzle Eterna archive** (`27,753` valid, `27,741` Judge
 
 ## Option 1: Open the single file (easiest — no install, no server)
 
-Download **[`web/rnanvil_standalone.html`](web/rnanvil_standalone.html)** (`3.37 MiB`) and double-click it. That is the whole install. It is one HTML file you can email or put on a USB stick, it makes **zero network requests of any kind**, and nothing you type ever leaves your machine.
+Download **[`web/rnanvil_standalone.html`](web/rnanvil_standalone.html)** (`4.29 MiB`) and double-click it. That is the whole install. It is one HTML file you can email or put on a USB stick, it makes **zero network requests of any kind**, and nothing you type ever leaves your machine.
 
 Inside that one file:
 
-- **All 5 browser folding engines** — `Vienna` 1.8.5 (with the EternaJS `-4.86 kcal/mol` aptamer patch), `Vienna2` 2.4.9 (single-state **and** aptamer switches), `EternaFold`, `EternaFoldThreshknot` (pseudoknots), `LinearFoldE`.
-- **The full C++17 RNAnvil Omni solver** compiled to WebAssembly, running in `1/2/4/8` parallel Web Workers (no `SharedArrayBuffer` needed). See [`docs/SOLVERS.md`](docs/SOLVERS.md) for what each solver does.
+- **All 5 open/research folding engines** — `Vienna` 1.8.5 (with the EternaJS `-4.86 kcal/mol` aptamer patch + partition function), `Vienna2` 2.4.9 (single-state, aptamer switches, + partition function), `EternaFold`, `EternaFoldThreshknot` (pseudoknots), `LinearFoldE`.
+- **The unified C++17 RNAnvil v1.2 Omni portfolio (16 specialized solvers)** compiled to WebAssembly, running in `1/2/4/8` parallel Web Workers with automatic **two-wave cross-worker elite relay** (no `SharedArrayBuffer` needed): `solver_mfe`, `solver_switch_omni`, `solver_switch_r6`, `solver_switch_polish`, `solver_single_omni`, `solver_hairpin_grow`, `solver_inv_de` (Autokit `solver_d` + `solver_e` linkage tree), `solver_p97`, `solver_p100b`, `solver_f`, `solver_cegar_lns` (dependency-free C++ B&B CEGAR/LNS/P99), `solver_motif_clamp`, `solver_boltz_v1`, `solver_boltz_v2`, `solver_ef_adjoint`, `solver_ef_construct`, `solver_ef_polish`, `solver_lfe`, and `solver_tk`. See [`docs/SOLVERS.md`](docs/SOLVERS.md).
 - **An offline library of 27,106 Eterna puzzles** (built 2026-12-28), searchable by puzzle ID, title or player, plus 13 worked presets.
 - Live `bp`/`gap`/`evals` streaming, a multi-state switch editor, a mismatch viewer, CSV/JSON import, and Copy Sequence / FASTA / JSON export.
 
-### What the standalone cannot do
+### What Option 1 is missing vs. Options 2 and 3
 
-Everything here needs [Option 2](#option-2-serve-the-web-app-locally-adds-live-eterna-fetch) or [Option 3](#option-3-native-c17-cli-full-portfolio). If none of it applies to you, stop at Option 1.
+Option 1 (`rnanvil_standalone.html`) now includes almost all non-NuPACK solver algorithms from `rnanvil-omni` in C++17/WASM. What remains exclusive to [Option 2](#option-2-serve-the-web-app-locally-adds-live-eterna-fetch) or [Option 3](#option-3-native-c17-cli-full-portfolio):
 
-| Limitation | Why | Where to go |
+| Missing in Option 1 (standalone HTML) | Why | Where to go |
 |---|---|---|
-| **Cannot fetch a puzzle live from eternagame.org** | A page opened from `file://` sends `Origin: null`, which the Eterna API's CORS allowlist does not accept (`localhost` is on it). The fetch box is hidden rather than shown broken. | [Option 2](#option-2-serve-the-web-app-locally-adds-live-eterna-fetch) — or paste the target structure in by hand |
-| **Puzzles published after the library was built** are not in the offline search | The library is a snapshot baked into the file | [Option 2](#option-2-serve-the-web-app-locally-adds-live-eterna-fetch) (live fetch), or rebuild with `python3 web/build_library.py` |
-| **1,420 archive puzzles on engines this build has no code for** — `NuPACK`, `RibonanzaNet-SS`, `LinearFoldV`, `LinearFoldC`, `ContraFold` | Those engines are not in the WASM build; they are deliberately excluded from the library rather than silently solved with the wrong engine | [Option 3](#option-3-native-c17-cli-full-portfolio) (NuPACK, locally licensed) |
-| **Limited to your browser's cores**, 8 workers maximum | No OpenMP, no Slurm arrays | [Option 3](#option-3-native-c17-cli-full-portfolio) |
-| **No Python Tier 1/2 portfolio** — OR-Tools CP-SAT polishers, CEGAR solvers, the Autokit `inv_rna` solvers | Those are native Python with external dependencies | [Option 3](#option-3-native-c17-cli-full-portfolio) |
-| **No batch solving** of a CSV to JSONL | The app solves one puzzle at a time | [Option 3](#option-3-native-c17-cli-full-portfolio) |
+| **Live Eterna puzzle fetch** (including puzzles published after the offline library snapshot) | A `file://` page sends `Origin: null`, which the Eterna API's CORS allowlist rejects (`localhost` is allowed). | **[Option 2](#option-2-serve-the-web-app-locally-adds-live-eterna-fetch)** (`python3 -m http.server`) — or paste the structure by hand |
+| **`NuPACK` engine** (965 archive solves) and **4 unsupported archive engines** (`RibonanzaNet-SS`, `LinearFoldV`, `LinearFoldC`, `ContraFold`) | NuPACK 3.0.6 cannot be redistributed in public WASM (Caltech license) and its complexity-5 pseudoknot path needs per-call `fork()`. The other 4 engines are not implemented in RNAnvil. | **[Option 3](#option-3-native-c17-cli-full-portfolio)** (locally licensed NuPACK CLI) |
+| **External `contrafold` certification & `L > 800` `ef_adjoint`** | WASM has no subprocesses (EternaFold certifies via in-process `float64` Viterbi) and caps `O(L²)` `ef_adjoint` at `L ≤ 800` in 32-bit linear memory (`solver_ef_construct` covers `L > 800` in `O(L)` memory). | **[Option 3](#option-3-native-c17-cli-full-portfolio)** |
+| **Full Python/OR-Tools `rnanvil-omni` Tier 1/2 sweep** (large global OR-Tools CP-SAT models in `solver_a`/`p94`/`p100a`, `RNAinverse` subprocesses, multi-pass Slurm relays) | Option 1 replaces local CP-SAT/CEGAR/motif-clamping with pure C++17 B&B and uses a 2-wave browser relay; very large global CP-SAT models and multi-hour HPC sweeps remain native Python. | **[Option 3](#option-3-native-c17-cli-full-portfolio)** (`./rnanvil-omni`) |
+| **Batch CSV→JSONL solving, `--resume`, OpenMP/fork `--jobs`, > 8 cores** | Browser solves one puzzle at a time on up to 8 local Web Workers. | **[Option 3](#option-3-native-c17-cli-full-portfolio)** |
 
 Regenerate the file after any change with `python3 web/bundle_single_html.py` (or `bash web/build_wasm.sh`, which does it automatically).
 

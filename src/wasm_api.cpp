@@ -172,7 +172,7 @@ EMSCRIPTEN_KEEPALIVE
 const char* rnanvil_info_json() {
     ensure_init();
     std::ostringstream oss;
-    oss << "{\"version\":\"rnanvil-wasm-2.2.0-v1.1-omni\",\"ef_adjoint\":"
+    oss << "{\"version\":\"rnanvil-wasm-2.3.0-v1.2-omni\",\"ef_adjoint\":"
         << (g_hub.ef.loaded ? "true" : "false") << ",\"engines\":[";
     std::vector<std::string> engs;
     if (g_hub.v1.available) engs.push_back("Vienna");

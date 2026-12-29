@@ -51,22 +51,25 @@ endgame specialists** (selected by `seed + worker_id`, inheriting Phase 1/2's in
 worker gives real budget to distinct heavy-hitters instead of tiny equal slices). An exact solve
 stops all lanes immediately.
 
-| Puzzle | Phase 1 (budget) | Phase 2 (rest of primary) | v1.1 Endgame Lanes (`seed + worker_id`, final 15%–25%) |
-|---|---|---|---|
-| `NuPACK`, any shape | `solve_nupack` (whole budget) | — *(native only; WASM reports `unsupported_engine`)* | — |
-| `EternaFoldThreshknot` **with a pseudoknot** | `solve_tk_worker` (10%, capped 0.8 s, on worker 0 only) | `solve_ef_adjoint_worker` | — |
-| `LinearFoldE` | `solve_lfe_omni` (80% budget, internally ~35% / ~65%) | — | Even: `ef_fast_polish`; Odd: `ef_fast_polish` → `motif_cegar` |
-| `Vienna` / `Vienna2` **switch** (≥ 2 states) | `solve_mfe_worker` (15%, capped 3 s; 5% capped 0.6 s for ≥ 3 states at L ≥ 80) | `sw_omni::solve_switch_omni` | `switch_polish` (final 15% when budget ≥ 6 s) |
-| `EternaFold` single-state | `solve_mfe_worker` (10%, capped 1.5 s) | `solve_ef_adjoint_worker` (on `(seed+worker)%3==2`, else `solve_single_omni`) | 3 lanes: `ef_fast_polish`→`ef_sa_bp1`, `ef_fast_polish`→`motif_cegar`, `ef_sa_bp1`→`p100b` |
-| `Vienna` single-state | `solve_mfe_worker` (40%, capped 12 s) | `single_omni::solve_single_omni` | 4 lanes: `p100b`→`p99_cegar`, `p97`→`motif_cegar`, `p99_cegar`→`solver_f`, `boltz_v1`→`p100b` |
-| `Vienna2` single-state | `solve_mfe_worker` (40%, capped 12 s) | `single_omni::solve_single_omni` | 4 lanes: `p100b`→`motif_cegar`, `boltz_v2`→`solver_f`, `p99_cegar`→`p100b`, `solver_f`→`boltz_v2` |
-| non-PK `EternaFoldThreshknot` | `solve_mfe_worker` (40%, capped 12 s) | `single_omni::solve_single_omni` | — |
+| Puzzle | Primary Lanes (`seed + worker_id`) | v1.2 Endgame Lanes (final 15%–25% when budget ≥ 4 s) |
+|---|---|---|
+| `NuPACK`, any shape | `solve_nupack` (whole budget) *(native only; WASM reports `unsupported_engine`)* | — |
+| `EternaFoldThreshknot` **with a pseudoknot** | `solve_tk_worker` (10%, capped 0.8 s, worker 0) → `solve_ef_adjoint_worker` | — |
+| `LinearFoldE` | Even lanes: `solve_lfe_omni` (`ef_surr` + `lfe_polish`); Odd lanes: `solve_ef_construct` (`O(L)` exact-param stem DP) | Even: `ef_construct` → `ef_fast_polish`; Odd: `ef_fast_polish` → `motif_cegar` |
+| `Vienna` / `Vienna2` **switch** (≥ 2 states) | Phase 1 `solve_mfe_worker` → Phase 2 alternates `sw_omni::solve_switch_omni` (lanes 0/1/3) and `sw_r6::solve_switch_r6` (lane 2 & long non-zero lane 0) | `switch_polish` (final 15% when budget ≥ 6 s) |
+| `EternaFold` single-state | 4 lanes: `MFE→single_omni` (lane 0), `ef_construct` (lane 1, and `L > 800` odd lanes), `ef_adjoint` (lane 2, `L ≤ 800`), `MFE→solver_e_linkage` (lane 3) | 4 lanes: `ef_fast`→`ef_construct`, `ef_fast`→`motif_cegar`, `ef_sa`→`solver_e_linkage`, `ef_fast`→`p100b` |
+| `Vienna` single-state | `MFE→single_omni` (lanes 0–3, 5–7) and cold/warm `hairpin_grow` (lane 4) | 8 lanes across Wave 1 + Wave 2 relay: `p100b`→`p99`, `hairpin_grow`→`p97`, `motif_clamp`/`p99`→`solver_f`, `solver_e`→`boltz_v1`, `p100b`→`solver_d`, `p97`→`motif_cegar`, `solver_d`→`motif_clamp`/`solver_f`, `boltz_v1`→`hairpin_grow` |
+| `Vienna2` single-state | `MFE→single_omni` (lanes 0–3, 5–7) and cold/warm `hairpin_grow` (lane 4) | 8 lanes: `p100b`→`motif_cegar`, `hairpin_grow`→`boltz_v2`, `solver_d`→`p99`, `solver_e`→`solver_f`, `p100b`→`solver_d`, `boltz_v2`→`motif_clamp`/`solver_d`, `p99`→`solver_e`, `solver_f`→`p100b` |
+| non-PK `EternaFoldThreshknot` | `solve_mfe_worker` (40%, capped 12 s) → `single_omni::solve_single_omni` | — |
+
+In multi-worker browser runs (`2–8` workers, budget ≥ 16 s), `web/app.js` also runs a **two-wave cross-worker elite relay** (mirroring `relay_repro.py`): Wave 1 spends 60% of the budget across lanes `seed..seed+W-1`, and if unsolved, relays the global best sequence as a warm start into Wave 2 across shifted lanes `seed+W..seed+2W-1`.
 
 Both Boltzmann lanes require `L ≤ 800` and a loaded partition API (`libRNA_eterna.so` / `rnanvil.wasm`
 for Vienna 1.8.5, `libRNA_pf249.so` / `rnanvil_v2.wasm` for Vienna 2.4.9); otherwise they fall back
-to `solver_f` / `motif_cegar`. See the individual porting & benchmark reports:
-[PORT_VQUOTA.md](PORT_VQUOTA.md), [PORT_BOLTZ.md](PORT_BOLTZ.md), [PORT_EFSW.md](PORT_EFSW.md),
-[PORT_CEGAR.md](PORT_CEGAR.md), and [PORTING_REPORT.md](PORTING_REPORT.md).
+to `solver_f` / `motif_cegar`. See the porting & benchmark reports:
+[V1_2_SUMMARY.md](V1_2_SUMMARY.md), [V1_1_SUMMARY.md](V1_1_SUMMARY.md), [PORT_HAIRPIN_GROW.md](PORT_HAIRPIN_GROW.md),
+[PORT_INV_DE.md](PORT_INV_DE.md), [PORT_EF_CONSTRUCT.md](PORT_EF_CONSTRUCT.md), [PORT_R6_CLAMP.md](PORT_R6_CLAMP.md),
+[PORT_VQUOTA.md](PORT_VQUOTA.md), [PORT_BOLTZ.md](PORT_BOLTZ.md), [PORT_EFSW.md](PORT_EFSW.md), and [PORT_CEGAR.md](PORT_CEGAR.md).
 
 Two details that matter in practice:
 
@@ -274,6 +277,46 @@ combines component + quota-donor swaps and pairwise component merges, and screen
 per-state 64-rival banks using exact `state_energy` with ligand bonuses (`sw_pol_comp`,
 `sw_pol_pair`, `sw_pol_lns`).
 
+### `solver_hairpin_grow.hpp` — bottom-up hairpin growth & quota reconciliation (`hairpin_grow::solve_hairpin_grow`)
+Faithful port of `p1_16648752_agent_g02.py` from `autokit_switch` (the #1 Pass 4 rescue solver)
+for Vienna and Vienna2 single-state puzzles. Parses the target into a rooted helix/loop tree,
+allocates GC/GU/AU budgets bottom-up, grows self-folding leaf hairpins and junctions verified
+by fast local Vienna folds, and reconciles full-strand defects via subtree regrowth + donor
+relays (`hg_grow`, `hg_reconcile`, `hg_polish`).
+
+### `solver_inv_de.hpp` — full Autokit `solver_d` & `solver_e` linkage-tree recombination (`inv_de::solve_solver_d_full`, `solve_solver_e_linkage`)
+Faithful C++17 ports of Amit Kohli's MIT-licensed Autokit `inv_rna` solvers (`solver_d_warm.py`
+and `solver_e.py`) across Vienna, Vienna2, EternaFold, and LinearFoldE:
+- **`solve_solver_d_full`**: reversible exact stability domains, conditional missing-pair
+  enumeration, bidirectional quota relaxation with boundary-locked local walks, and exhaustive
+  external 1-step/beam quota restitution (`invd_evo`, `invd_walk`, `invd_restit`).
+- **`solve_solver_e_linkage`**: hierarchical stem-module population paired with a Chow-Liu
+  maximum-weight spanning-tree linkage model fit over elite stem words, sampling coherent
+  whole-design recombinations and reconciling thermodynamic interfaces before folding
+  (`inve_back`, `inve_tree`, `inve_reconcile`).
+
+### `solver_ef_construct.hpp` — exact-parameter EternaFold/LinearFoldE constructive stem builder (`ef_construct::solve_ef_construct`)
+Faithful port of `ef_long900_16664185_g01.py` / `ef_short_16649417_g01.py` / `ef_locked_16664488_g01.py`
+from `autokit_switch`. Uses `O(L)` auxiliary memory (working cleanly through `L = 4,000`, closing
+the `L > 800` WASM gap where `ef_adjoint` is disabled) to build stems by exact EternaFold v1
+stack/closing/mismatch DP, jointly enumerate hairpin/bulge/internal loop bases, prevent 5-mer
+repeat coalescence, and run rival-screened stem repair + optional EternaFold surrogate passes
+for LinearFoldE (`efc_build`, `efc_repair`, `efc_surr`).
+
+### `solver_motif_clamp.hpp` — self-folding negative-design motif clamping (`motif_clamp::solve_motif_clamp`)
+Pure-C++17, zero-OR-Tools port of `omni_plugins/motif_clamp_solver.py` + `lns_clamp_redesign.py`
+for Vienna and Vienna2. Wraps stubborn broken motifs in fixed GC clamps, runs B&B + local
+Vienna folding + exact alternative-subfold separation to enforce a strong local energy gap
+(≥ 0.5 kcal/mol), and pairs nonzero quota shifts with external donors (`mclamp_sub`,
+`mclamp_cegar`, `mclamp_donor`).
+
+### `solver_switch_r6.hpp` — conserved-stack, joint-loop & BFS switch solver (`sw_r6::solve_switch_r6`)
+Faithful port of `r6_7285611_agent_g02.py` + `r6_7324092_agent_g03.py` from `autokit_switch`
+for 2–4 state Vienna and Vienna2 switches. Adds conserved-stack initialization, joint
+multi-state loop-energy annealing, best-first conflict repair with progressive single-state
+fold filtering, and elite bipartite-component crossover (`sw_r6_init`, `sw_r6_loop`,
+`sw_r6_bfs`, `sw_r6_xover`).
+
 ### `solver_nupack.hpp` — NuPACK 3.0.6 (`solve_nupack`) — **native only**
 Not available in the browser; the WASM build returns `unsupported_engine`. Two things make
 NuPACK its own solver:
@@ -324,6 +367,12 @@ exact move being tried. The prefix tells you which solver is running:
 | `boltz_v2_*` | `solver_boltz_v2` (`boltz_v2_down`, `boltz_v2_ned`, `boltz_v2_esc`) |
 | `ef_fast_*`, `ef_sa_*` | `solver_ef_polish` (`ef_fast_cegar`, `ef_fast_2opt`, `ef_sa_sweep`, `ef_sa_cool`) |
 | `sw_pol_*` | `solver_switch_polish` (`sw_pol_comp`, `sw_pol_pair`, `sw_pol_lns`) |
+| `sw_r6_*` | `solver_switch_r6` (`sw_r6_init`, `sw_r6_loop`, `sw_r6_bfs`, `sw_r6_xover`) |
+| `hg_*` | `solver_hairpin_grow` (`hg_grow`, `hg_reconcile`, `hg_polish`) |
+| `invd_*`, `inve_*` | `solver_inv_de` (`invd_evo`/`walk`/`restit`, `inve_back`/`tree`/`reconcile`) |
+| `efc_*` | `solver_ef_construct` (`efc_build`, `efc_repair`, `efc_surr`) |
+| `mclamp_*` | `solver_motif_clamp` (`mclamp_sub`, `mclamp_cegar`, `mclamp_donor`) |
+| `relay` | `web/app.js` two-wave cross-worker elite relay |
 | `np_*` | `solver_nupack` |
 
 The web app strips the `sw_omni_` prefix in the per-worker chips to keep them narrow, so a chip

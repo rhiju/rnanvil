@@ -8,6 +8,7 @@
 #include "solver_switch_omni.hpp"
 #ifndef RNANVIL_WASM_V2
 #include "solver_ef_adjoint.hpp"
+#include "solver_ef_construct.hpp"
 #include "solver_ef_polish.hpp"
 #include "solver_boltz_v1.hpp"
 #endif
@@ -17,7 +18,11 @@
 #include "solver_p97.hpp"
 #include "solver_p100b.hpp"
 #include "solver_f.hpp"
+#include "solver_hairpin_grow.hpp"
+#include "solver_inv_de.hpp"
+#include "solver_motif_clamp.hpp"
 #include "solver_switch_polish.hpp"
+#include "solver_switch_r6.hpp"
 #include "solver_cegar_lns.hpp"
 #include "solver_tk.hpp"
 #include <algorithm>
@@ -83,6 +88,14 @@ inline void solve_primary_worker(const Puzzle& pz, const TargetGraph& g, EngineH
         return;
     }
     if (pz.folder == "LinearFoldE") {
+#ifndef RNANVIL_WASM_V2
+        unsigned lk = static_cast<unsigned>(seed + worker_id);
+        if (!polish_only && !(seed == 0 && worker_id == 0) && (lk & 1u) == 1u) {
+            emit_wasm_progress(out.evals, out.bp, out.gap, now_sec(), "efc_init", out.seq, true);
+            ef_construct::solve_ef_construct(pz, g, hub, deadline, stop_flag, worker_id, seed, out, init_seqs, false);
+            return;
+        }
+#endif
         lfe_omni::solve_lfe_omni(pz, g, hub, deadline, stop_flag, worker_id, seed, out, init_seqs, polish_only);
         return;
     }
@@ -109,13 +122,22 @@ inline void solve_primary_worker(const Puzzle& pz, const TargetGraph& g, EngineH
         if (!p1_out.seq.empty()) {
             out.seq = p1_out.seq; out.bp = p1_out.bp; out.gap = p1_out.gap; out.reasons = p1_out.reasons;
         }
-        // Phase 2 (remaining ~85% budget): full v2_8710065 decoy-guided helix/ILS switch solver!
+        // Phase 2 (remaining ~85% budget): alternate between v2_8710065 decoy-guided helix/ILS
+        // (sw_omni, preserved on lanes 0/1/3 incl. 16666893 s=1/s=3) and r6_7285611 conserved-stack
+        // joint loop/BFS/crossover (sw_r6, on lane 2 & long-run lane 0 when seed!=0).
         if (now_sec() < deadline - 0.1 && !stop_flag.load()) {
-            emit_wasm_progress(out.evals, out.bp, out.gap, now, "sw_omni_init", out.seq, true);
+            unsigned lk = static_cast<unsigned>(seed + worker_id);
+            bool use_r6 = ((lk & 3u) == 2u) || ((lk & 3u) == 0u && !(seed == 0 && worker_id == 0) && rem >= 12.0);
             std::vector<std::string> sw_seeds = init_seqs;
-            SolveOutcome sw_out;
-            sw_out.evals = out.evals;
-            sw_omni::solve_switch_omni(pz, g, hub, deadline, stop_flag, seed + worker_id * 17, sw_out, sw_seeds);
+            if (!out.seq.empty() && (sw_seeds.empty() || sw_seeds[0] != out.seq)) sw_seeds.insert(sw_seeds.begin(), out.seq);
+            SolveOutcome sw_out = out;
+            if (use_r6) {
+                emit_wasm_progress(out.evals, out.bp, out.gap, now, "sw_r6_init", out.seq, true);
+                sw_r6::solve_switch_r6(pz, g, hub, deadline, stop_flag, worker_id, seed + worker_id * 17, sw_out, sw_seeds, false);
+            } else {
+                emit_wasm_progress(out.evals, out.bp, out.gap, now, "sw_omni_init", out.seq, true);
+                sw_omni::solve_switch_omni(pz, g, hub, deadline, stop_flag, seed + worker_id * 17, sw_out, init_seqs);
+            }
             if (sw_out.solved) {
                 out = sw_out;
                 stop_flag.store(true);
@@ -124,7 +146,7 @@ inline void solve_primary_worker(const Puzzle& pz, const TargetGraph& g, EngineH
             if (out.seq.empty() || (!sw_out.seq.empty() && (sw_out.bp < out.bp || (sw_out.bp == out.bp && sw_out.gap < out.gap)))) {
                 out = sw_out;
             } else {
-                out.evals = sw_out.evals;
+                out.evals = std::max(out.evals, sw_out.evals);
             }
         }
         return;
@@ -137,33 +159,67 @@ inline void solve_primary_worker(const Puzzle& pz, const TargetGraph& g, EngineH
 #ifdef __EMSCRIPTEN__
         allow_adj = (pz.n <= 800);
 #endif
-        if (allow_adj && rem >= 4.0 && !(seed == 0 && worker_id == 0) && ((seed + worker_id) % 3 == 2)) {
-            double p1_budget = std::min(1.5, rem * 0.10);
-            std::atomic<bool> p1_stop(false);
-            SolveOutcome p1_out;
-            solve_mfe_worker(pz, g, hub, now + p1_budget, p1_stop, worker_id, seed, p1_out, init_seqs, false);
-            out.evals += p1_out.evals;
-            if (p1_out.solved) {
-                int ev = out.evals;
-                out = p1_out;
-                out.evals = ev;
-                stop_flag.store(true);
+        unsigned lk = static_cast<unsigned>(seed + worker_id);
+        if (rem >= 4.0 && !(seed == 0 && worker_id == 0)) {
+            if ((lk & 3u) == 1u || (!allow_adj && (lk & 1u) == 1u)) {
+                emit_wasm_progress(out.evals, out.bp, out.gap, now, "efc_init", out.seq, true);
+                ef_construct::solve_ef_construct(pz, g, hub, deadline, stop_flag, worker_id, seed, out, init_seqs, false);
                 return;
             }
-            if (!p1_out.seq.empty()) {
-                out.seq = p1_out.seq; out.bp = p1_out.bp; out.gap = p1_out.gap;
-                out.stage = p1_out.stage; out.reasons = p1_out.reasons;
+            if ((lk & 3u) == 3u) {
+                double p1_budget = std::min(1.5, rem * 0.12);
+                std::atomic<bool> p1_stop(false);
+                SolveOutcome p1_out;
+                solve_mfe_worker(pz, g, hub, now + p1_budget, p1_stop, worker_id, seed, p1_out, init_seqs, false);
+                out.evals += p1_out.evals;
+                if (p1_out.solved) { int ev = out.evals; out = p1_out; out.evals = ev; stop_flag.store(true); return; }
+                if (!p1_out.seq.empty()) {
+                    out.seq = p1_out.seq; out.bp = p1_out.bp; out.gap = p1_out.gap;
+                    out.stage = p1_out.stage; out.reasons = p1_out.reasons;
+                }
+                if (now_sec() < deadline - 0.2 && !stop_flag.load()) {
+                    emit_wasm_progress(out.evals, out.bp, out.gap, now, "inve_init", out.seq, true);
+                    std::vector<std::string> warm = init_seqs;
+                    if (!out.seq.empty()) warm.insert(warm.begin(), out.seq);
+                    inv_de::solve_solver_e_linkage(pz, g, hub, deadline, stop_flag, worker_id, seed, out, warm, false);
+                }
+                return;
             }
-            if (now_sec() < deadline - 0.2 && !stop_flag.load()) {
-                emit_wasm_progress(out.evals, out.bp, out.gap, now, "ef_adjoint:init", out.seq, true);
-                std::vector<std::string> warm = init_seqs;
-                if (!out.seq.empty()) warm.insert(warm.begin(), out.seq);
-                ef_adjoint_omni::solve_ef_adjoint_worker(pz, g, hub, deadline, stop_flag, worker_id, seed, out, warm, 1, out.evals);
+            if (allow_adj && (lk & 3u) == 2u) {
+                double p1_budget = std::min(1.5, rem * 0.10);
+                std::atomic<bool> p1_stop(false);
+                SolveOutcome p1_out;
+                solve_mfe_worker(pz, g, hub, now + p1_budget, p1_stop, worker_id, seed, p1_out, init_seqs, false);
+                out.evals += p1_out.evals;
+                if (p1_out.solved) {
+                    int ev = out.evals;
+                    out = p1_out;
+                    out.evals = ev;
+                    stop_flag.store(true);
+                    return;
+                }
+                if (!p1_out.seq.empty()) {
+                    out.seq = p1_out.seq; out.bp = p1_out.bp; out.gap = p1_out.gap;
+                    out.stage = p1_out.stage; out.reasons = p1_out.reasons;
+                }
+                if (now_sec() < deadline - 0.2 && !stop_flag.load()) {
+                    emit_wasm_progress(out.evals, out.bp, out.gap, now, "ef_adjoint:init", out.seq, true);
+                    std::vector<std::string> warm = init_seqs;
+                    if (!out.seq.empty()) warm.insert(warm.begin(), out.seq);
+                    ef_adjoint_omni::solve_ef_adjoint_worker(pz, g, hub, deadline, stop_flag, worker_id, seed, out, warm, 1, out.evals);
+                }
+                return;
             }
-            return;
         }
     }
 #endif
+    // Cold/warm bottom-up hairpin-growth primary lane on Vienna / Vienna2 (lane 4 of 8)
+    if (!is_switch && (pz.folder == "Vienna" || pz.folder == "Vienna2") && !polish_only &&
+        rem >= 4.0 && !(seed == 0 && worker_id == 0) && ((static_cast<unsigned>(seed + worker_id) & 7u) == 4u)) {
+        emit_wasm_progress(out.evals, out.bp, out.gap, now, "hg_init", out.seq, true);
+        hairpin_grow::solve_hairpin_grow(pz, g, hub, deadline, stop_flag, worker_id, seed, out, init_seqs, false);
+        return;
+    }
     // Phase 1: fast core RNAnvil v2.1 + u1 polisher (50% budget, or 100% if polish_only / short budget)
     double p1_budget = (polish_only || rem < 4.0) ? rem : std::min(rem * 0.40, 12.0);
     std::atomic<bool> p1_stop(false);
@@ -284,13 +340,27 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
 #ifndef RNANVIL_WASM_V2
         bool can_boltz = (pz.n <= 800 && hub.v1.has_partition() &&
                           (pz.states[0].type == "single" || pz.states[0].fold_version >= 2));
-        switch (lane_key & 3u) {
+        bool small_clamp = (pz.n <= 120);
+        switch (lane_key & 7u) {
             case 0: run_pair(p100b::solve_p100b, "p100b_init", cegar_lns::solve_p99_cegar, "p99_init"); break;
-            case 1: run_pair(p97::solve_p97, "p97_init", cegar_lns::solve_motif_cegar, "cegar_init"); break;
-            case 2: run_pair(cegar_lns::solve_p99_cegar, "p99_init", solver_f::solve_solver_f, "sf_init"); break;
+            case 1: run_pair(hairpin_grow::solve_hairpin_grow, "hg_init", p97::solve_p97, "p97_init"); break;
+            case 2:
+                if (small_clamp) run_pair(motif_clamp::solve_motif_clamp, "mclamp_init", solver_f::solve_solver_f, "sf_init");
+                else run_pair(cegar_lns::solve_p99_cegar, "p99_init", solver_f::solve_solver_f, "sf_init");
+                break;
+            case 3:
+                if (can_boltz) run_pair(inv_de::solve_solver_e_linkage, "inve_init", boltz_v1::solve_boltz_v1, "boltz_v1_init");
+                else run_pair(inv_de::solve_solver_e_linkage, "inve_init", p100b::solve_p100b, "p100b_init");
+                break;
+            case 4: run_pair(p100b::solve_p100b, "p100b_init", inv_de::solve_solver_d_full, "invd_init"); break;
+            case 5: run_pair(p97::solve_p97, "p97_init", cegar_lns::solve_motif_cegar, "cegar_init"); break;
+            case 6:
+                if (small_clamp) run_pair(inv_de::solve_solver_d_full, "invd_init", motif_clamp::solve_motif_clamp, "mclamp_init");
+                else run_pair(inv_de::solve_solver_d_full, "invd_init", solver_f::solve_solver_f, "sf_init");
+                break;
             default:
-                if (can_boltz) run_pair(boltz_v1::solve_boltz_v1, "boltz_v1_init", p100b::solve_p100b, "p100b_init");
-                else run_pair(solver_f::solve_solver_f, "sf_init", p100b::solve_p100b, "p100b_init");
+                if (can_boltz) run_pair(boltz_v1::solve_boltz_v1, "boltz_v1_init", hairpin_grow::solve_hairpin_grow, "hg_init");
+                else run_pair(cegar_lns::solve_p99_cegar, "p99_init", hairpin_grow::solve_hairpin_grow, "hg_init");
                 break;
         }
 #endif
@@ -300,17 +370,26 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
     if (is_v2) {
 #ifndef RNANVIL_WASM_V1
         bool can_boltz = (pz.n <= 800 && pz.states[0].type == "single" && hub.v2.has_partition());
-        switch (lane_key & 3u) {
+        bool small_clamp = (pz.n <= 120);
+        switch (lane_key & 7u) {
             case 0: run_pair(p100b::solve_p100b, "p100b_init", cegar_lns::solve_motif_cegar, "cegar_init"); break;
             case 1:
-                if (can_boltz) run_pair(boltz_v2::solve_boltz_v2, "boltz_v2_init", solver_f::solve_solver_f, "sf_init");
-                else run_pair(solver_f::solve_solver_f, "sf_init", cegar_lns::solve_p99_cegar, "p99_init");
+                if (can_boltz) run_pair(hairpin_grow::solve_hairpin_grow, "hg_init", boltz_v2::solve_boltz_v2, "boltz_v2_init");
+                else run_pair(hairpin_grow::solve_hairpin_grow, "hg_init", solver_f::solve_solver_f, "sf_init");
                 break;
-            case 2: run_pair(cegar_lns::solve_p99_cegar, "p99_init", p100b::solve_p100b, "p100b_init"); break;
-            default:
-                if (can_boltz) run_pair(solver_f::solve_solver_f, "sf_init", boltz_v2::solve_boltz_v2, "boltz_v2_init");
-                else run_pair(solver_f::solve_solver_f, "sf_init", cegar_lns::solve_motif_cegar, "cegar_init");
+            case 2: run_pair(inv_de::solve_solver_d_full, "invd_init", cegar_lns::solve_p99_cegar, "p99_init"); break;
+            case 3: run_pair(inv_de::solve_solver_e_linkage, "inve_init", solver_f::solve_solver_f, "sf_init"); break;
+            case 4: run_pair(p100b::solve_p100b, "p100b_init", inv_de::solve_solver_d_full, "invd_init"); break;
+            case 5:
+                if (can_boltz) {
+                    if (small_clamp) run_pair(boltz_v2::solve_boltz_v2, "boltz_v2_init", motif_clamp::solve_motif_clamp, "mclamp_init");
+                    else run_pair(boltz_v2::solve_boltz_v2, "boltz_v2_init", inv_de::solve_solver_d_full, "invd_init");
+                } else {
+                    run_pair(solver_f::solve_solver_f, "sf_init", cegar_lns::solve_motif_cegar, "cegar_init");
+                }
                 break;
+            case 6: run_pair(cegar_lns::solve_p99_cegar, "p99_init", inv_de::solve_solver_e_linkage, "inve_init"); break;
+            default: run_pair(solver_f::solve_solver_f, "sf_init", p100b::solve_p100b, "p100b_init"); break;
         }
 #endif
         return;
@@ -318,10 +397,11 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
 
     if (is_ef) {
 #ifndef RNANVIL_WASM_V2
-        switch (lane_key % 3u) {
-            case 0: run_pair(ef_polish::solve_ef_fast_polish, "ef_fast_init", ef_polish::solve_ef_sa_bp1, "ef_sa_init"); break;
+        switch (lane_key & 3u) {
+            case 0: run_pair(ef_polish::solve_ef_fast_polish, "ef_fast_init", ef_construct::solve_ef_construct, "efc_init"); break;
             case 1: run_pair(ef_polish::solve_ef_fast_polish, "ef_fast_init", cegar_lns::solve_motif_cegar, "cegar_init"); break;
-            default: run_pair(ef_polish::solve_ef_sa_bp1, "ef_sa_init", p100b::solve_p100b, "p100b_init"); break;
+            case 2: run_pair(ef_polish::solve_ef_sa_bp1, "ef_sa_init", inv_de::solve_solver_e_linkage, "inve_init"); break;
+            default: run_pair(ef_polish::solve_ef_fast_polish, "ef_fast_init", p100b::solve_p100b, "p100b_init"); break;
         }
 #endif
         return;
@@ -330,7 +410,7 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
     if (is_lfe) {
 #ifndef RNANVIL_WASM_V2
         if ((lane_key & 1u) == 0) {
-            run_esc(ef_polish::solve_ef_fast_polish, "ef_fast_init", deadline);
+            run_pair(ef_construct::solve_ef_construct, "efc_init", ef_polish::solve_ef_fast_polish, "ef_fast_init");
         } else {
             run_pair(ef_polish::solve_ef_fast_polish, "ef_fast_init", cegar_lns::solve_motif_cegar, "cegar_init");
         }

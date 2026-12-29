@@ -33,7 +33,7 @@
       $("mStage").textContent = stageShown;
     }, wait);
   }
-  const ASSET_VER = "2.2.0-v1.1-omni";
+  const ASSET_VER = "2.3.0-v1.2-omni";
 
   function createRNAnvilWorker() {
     if (window.__RNANVIL_STANDALONE__ && typeof window.__RNANVIL_STANDALONE__.createWorker === "function") {
@@ -1495,13 +1495,42 @@
       spawnWorker();
     }
     poolState = null;
-    const out = Object.assign({}, res, { evals: totalEvals });
+    const out = Object.assign({}, res, {
+      evals: totalEvals,
+      // res.elapsed_s is the winning worker's own clock; after a relay wave that
+      // starts at the handoff, not at the start of the run. Report wall time.
+      elapsed_s: (performance.now() - solveStart) / 1000,
+    });
     renderResult(out, true);
+  }
+
+  function launchRelayWave(gen, puzzle, seedBase, nWorkers, remSeconds, relaySeq) {
+    if (gen !== runGen || !running || !poolState) return;
+    poolState.wave = 2;
+    poolState.done = 0;
+    poolState.waveBaseEvals = poolState.evals.reduce((a, b) => a + Number(b || 0), 0);
+    poolState.evals = new Array(nWorkers).fill(0);
+    poolState.latestStage = "relay";
+    for (let wi = 0; wi < nWorkers; wi++) {
+      const ws = poolState.workers[wi];
+      ws.seed = seedBase + wi;
+      ws.stage = "relay";
+      ws.done = false;
+      ws.solved = false;
+      ws.evals = 0;
+    }
+    updatePoolHud();
+    const allWorkers = [worker, ...extraWorkers];
+    for (let wi = 0; wi < allWorkers.length && wi < nWorkers; wi++) {
+      const w = allWorkers[wi];
+      attachPoolHandlers(w, wi, gen, puzzle, remSeconds, seedBase + wi, relaySeq);
+      w.postMessage({ type: "solve", puzzle, seconds: remSeconds, seed: seedBase + wi, initSeq: relaySeq });
+    }
   }
 
   function updatePoolHud() {
     if (!poolState) return;
-    let totalEvals = 0;
+    let totalEvals = Number(poolState.waveBaseEvals || 0);
     let bestWi = -1;
     let bestBp = Infinity;
     let bestGap = Infinity;
@@ -1521,7 +1550,8 @@
       $("mBp").textContent = String(poolState.best.bp);
       $("mGap").textContent = Number(poolState.best.gap || 0).toFixed(2);
       const liveStg = poolState.latestStage || poolState.best.stage || "search";
-      setStage(`${liveStg} (${poolState.nWorkers}w)`);
+      const waveTag = poolState.wave === 2 ? " relay" : "";
+      setStage(`${liveStg} (${poolState.nWorkers}w${waveTag})`);
       if (poolState.best.best_seq) {
         $("outputSeq").value = poolState.best.best_seq;
         updateCopyButtons(true);
@@ -1578,7 +1608,7 @@
         ws.solved = Boolean(res.solved);
         poolState.evals[wi] = ws.evals;
         poolState.done += 1;
-        let totalEvals = 0;
+        let totalEvals = Number(poolState.waveBaseEvals || 0);
         for (const v of poolState.evals) totalEvals += v;
         if (res.solved) {
           finishParallelRun(gen, res, wi, totalEvals);
@@ -1588,7 +1618,14 @@
           poolState.bestRes = res;
         }
         if (poolState.done >= poolState.nWorkers) {
-          finishParallelRun(gen, poolState.bestRes, 0, totalEvals);
+          const elapsedS = (performance.now() - solveStart) / 1000;
+          const remS = solveBudget - elapsedS;
+          const relaySeq = (poolState.bestRes && poolState.bestRes.sequence) || (poolState.best && poolState.best.best_seq) || "";
+          if (poolState.relayEnabled && poolState.wave === 1 && remS >= 4.0 && relaySeq.length === (puzzle.structure || "").length) {
+            launchRelayWave(gen, puzzle, poolState.baseSeed + poolState.nWorkers, poolState.nWorkers, remS, relaySeq);
+          } else {
+            finishParallelRun(gen, poolState.bestRes, 0, totalEvals);
+          }
         } else {
           updatePoolHud();
         }
@@ -1668,18 +1705,24 @@
       const workersMeta = Array.from({ length: nWorkers }, (_, wi) => ({
         seed: seed + wi, stage: "starting", bp: null, gap: null, evals: 0, done: false, solved: false,
       }));
-      poolState = { nWorkers, done: 0, evals: new Array(nWorkers).fill(0), best: null, bestRes: null, latestStage: "", workers: workersMeta };
+      const relayEnabled = nWorkers > 1 && solveBudget >= 16;
+      const wave1Budget = relayEnabled ? Math.max(6, Math.round(solveBudget * 0.60)) : solveBudget;
+      poolState = {
+        nWorkers, done: 0, evals: new Array(nWorkers).fill(0), waveBaseEvals: 0,
+        wave: 1, relayEnabled, baseSeed: seed,
+        best: null, bestRes: null, latestStage: "", workers: workersMeta,
+      };
       renderWorkerStrip(workersMeta, -1);
       if (nWorkers === 1) {
         worker.onmessage = handleWorkerMessage;
         worker.postMessage({ type: "solve", puzzle, seconds: solveBudget, seed, initSeq });
       } else {
-        attachPoolHandlers(worker, 0, gen, puzzle, solveBudget, seed, initSeq);
-        worker.postMessage({ type: "solve", puzzle, seconds: solveBudget, seed, initSeq });
+        attachPoolHandlers(worker, 0, gen, puzzle, wave1Budget, seed, initSeq);
+        worker.postMessage({ type: "solve", puzzle, seconds: wave1Budget, seed, initSeq });
         for (let wi = 1; wi < nWorkers; wi++) {
           const w = createRNAnvilWorker();
           extraWorkers.push(w);
-          attachPoolHandlers(w, wi, gen, puzzle, solveBudget, seed + wi, initSeq);
+          attachPoolHandlers(w, wi, gen, puzzle, wave1Budget, seed + wi, initSeq);
           w.postMessage({ type: "init" });
         }
       }

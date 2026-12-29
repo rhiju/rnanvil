@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PY="${RNANVIL_PYTHON:-${INV_RNA_PY:-}}"
+if [ -z "$PY" ]; then
+  if [ -x "${GROUP_HOME:-/home/groups/rhiju}/rhiju/eterna_hard_autokit/external/venv/bin/python" ]; then
+    PY="${GROUP_HOME:-/home/groups/rhiju}/rhiju/eterna_hard_autokit/external/venv/bin/python"
+  elif [ -x "$HOME/src/autokit/evolved_kits/inv_rna/external/venv/bin/python" ]; then
+    PY="$HOME/src/autokit/evolved_kits/inv_rna/external/venv/bin/python"
+  else
+    PY="python3"
+  fi
+fi
+exec "$PY" "$SCRIPT_DIR/rnanvil_omni.py" "$@"

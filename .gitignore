@@ -1,0 +1,24 @@
+# Native build artifacts
+rnanvil
+*.o
+*.so
+*.dylib
+*.dll
+*.a
+
+# Downloaded / compiled engines & caches
+engines/
+work/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.log
+
+# Scratch & large sweep outputs
+*.jsonl
+web/build_tmp/
+.DS_Store
+
+# Keep compiled WASM bundle tracked for GitHub Pages (rnanvil.github.io)
+!web/wasm/*.js
+!web/wasm/*.wasm

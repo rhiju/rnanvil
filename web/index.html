@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>RNAnvil — Zero-Token RNA Inverse Folding (WebAssembly)</title>
+  <meta name="description" content="Run RNAnvil directly in your browser via WebAssembly: ViennaRNA 1.8.5 (with Eterna aptamer switch patch), ViennaRNA 2.4.9, EternaFold, EternaFoldThreshknot, and LinearFoldE." />
+  <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMiIgaGVpZ2h0PSIzMiIgdmlld0JveD0iMCAwIDMyIDMyIj48cmVjdCB3aWR0aD0iMzIiIGhlaWdodD0iMzIiIHJ4PSI3IiBmaWxsPSIjOGMxNTE1Ii8+PHBhdGggZD0iTTIuNSAxMi42YzIuNi0yIDUtMi42IDcuOS0yLjZIMjYuNXY0LjNoLTcuMnY0LjRoNC45VjIzSDcuOHYtNC4zaDQuOXYtNC40SDYuNGMtMS42IDAtMy0uNS0zLjktMS43eiIgZmlsbD0iI2ZmZiIvPjwvc3ZnPg==" />
+  <link rel="stylesheet" href="style.css?v=2.1.1-ui6" />
+</head>
+<body>
+  <header class="hero">
+    <div class="container hero-inner">
+      <div class="badge-row">
+        <span class="badge badge-cardinal">RNAnvil Omni · WebAssembly</span>
+        <span class="badge">0 LLM Tokens · FP=0</span>
+        <span class="badge" id="wasmStatus">Loading WASM…</span>
+      </div>
+      <h1>RNAnvil</h1>
+      <p class="subtitle">
+        Fast C++17 RNA inverse-folding and multi-state switch solver — compiled to WebAssembly for 100% client-side execution across 5 Eterna folding engines.
+      </p>
+    </div>
+  </header>
+
+  <main class="container grid">
+    <section class="card">
+      <div class="card-head">
+        <h2>1. Puzzle Specification</h2>
+        <div class="inline-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="btnToggleImport">Import CSV / JSON</button>
+        </div>
+      </div>
+
+      <div class="action-bar">
+        <button type="button" class="btn btn-primary" id="btnSolve">Solve in Browser</button>
+        <button type="button" class="btn btn-secondary" id="btnEval">Evaluate Sequence</button>
+        <button type="button" class="btn btn-danger hidden" id="btnStop">Stop</button>
+        <span class="ab-spacer"></span>
+        <div class="ab-group">
+          <label class="ab-field"><span>Time (s)</span><input id="secondsInput" type="number" min="1" max="300" value="20" /></label>
+          <label class="ab-field"><span>Seed</span><input id="seedInput" type="number" value="0" /></label>
+          <button type="button" class="btn btn-ghost btn-sm ab-seedbtn" id="btnNextSeed" title="Advance seed by worker count">+N</button>
+          <label class="ab-field"><span>Workers</span>
+            <select id="workersSelect">
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="4" selected>4</option>
+              <option value="8">8</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="presetSelect">Load verified example preset</label>
+        <select id="presetSelect"></select>
+      </div>
+
+      <div class="field" id="eternaField">
+        <label for="eternaId">Load a live puzzle from eternagame.org</label>
+        <div class="id-row">
+          <input type="text" id="eternaId" autocomplete="off" spellcheck="false"
+                 placeholder="16667375  or  https://eternagame.org/puzzles/16667375/play" />
+          <button type="button" class="btn btn-secondary btn-sm" id="btnFetchEterna">Fetch</button>
+        </div>
+        <p class="hint" id="eternaMsg">Paste a puzzle ID or any Eterna puzzle URL. Fetched by your
+          browser straight from Eterna's public API &mdash; no sign-in, and nothing is sent anywhere else.</p>
+      </div>
+
+      <div class="field" id="libField">
+        <label for="libSearch">Search the offline puzzle library <span class="hint-inline" id="libCount"></span></label>
+        <input type="text" id="libSearch" autocomplete="off" spellcheck="false"
+               placeholder="puzzle ID, title words, or a player name" />
+        <div id="libResults" class="lib-results hidden"></div>
+        <p class="hint" id="libMsg">Works with no network at all &mdash; every puzzle below is built into this page.</p>
+      </div>
+
+      <div id="importBox" class="import-box hidden">
+        <label for="importText">Paste an Eterna CSV row (with or without header) or puzzle JSON</label>
+        <textarea id="importText" rows="3" placeholder='{"puzzle_id":"custom","folder":"Vienna","structure":"((((....))))","constraints":"SHAPE,0"}'></textarea>
+        <div class="inline-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnApplyImport">Parse &amp; Load</button>
+          <span class="hint" id="importMsg"></span>
+        </div>
+      </div>
+
+      <div class="row-2">
+        <div class="field">
+          <label for="engineSelect">Folding Engine</label>
+          <select id="engineSelect">
+            <option value="Vienna">Vienna 1.8.5 (dangles=1 + aptamer patch)</option>
+            <option value="Vienna2">Vienna2 (dangles=2, lazy WASM)</option>
+            <option value="EternaFold">EternaFold (Viterbi, EternaFoldParams.v1)</option>
+            <option value="EternaFoldThreshknot">EternaFoldThreshknot (PK θ=0.15)</option>
+            <option value="LinearFoldE">LinearFoldE (beam=100, in-process)</option>
+          </select>
+          <p class="hint" id="engineNote">
+            Patched ViennaRNA 1.8.5 supports single-state &amp; multi-state aptamer switches (<code>-4.86 kcal/mol</code>).
+          </p>
+        </div>
+        <div class="field">
+          <label for="puzzleTitle">Puzzle ID / Title (optional)</label>
+          <input id="puzzleTitle" type="text" placeholder="custom" />
+          <p class="hint eterna-credit hidden" id="eternaCredit"></p>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="label-row">
+          <label for="targetStruct">Primary Target Structure (dot-bracket; <code>()[]{}&lt;&gt;</code> for PK)</label>
+          <span class="mono-meta" id="structMeta">L=0 · 0 pairs</span>
+        </div>
+        <textarea id="targetStruct" class="mono" rows="3" spellcheck="false" placeholder="((((....))))"></textarea>
+        <div class="validation-msg" id="structError"></div>
+      </div>
+
+      <details class="sub-panel" id="switchPanel">
+        <summary>Multi-State Switch Editor <span class="hint" id="stateCountBadge">(single state)</span></summary>
+        <p class="hint">
+          Add 2+ states to solve multi-state RNA switches, on <code>Vienna</code> 1.8.5 (EternaJS ligand binding-site patch) or <code>Vienna2</code> (ViennaRNA 2.4.9 soft constraint).
+        </p>
+        <div id="statesContainer"></div>
+        <div class="inline-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnAddState">+ Add State</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnClearStates">Reset to Single State</button>
+        </div>
+      </details>
+
+      <details class="sub-panel" id="constraintPanel">
+        <summary>Pair-Type Constraints &amp; Base Locks</summary>
+        <div class="row-3">
+          <div class="field">
+            <label for="maxGC">Max G-C pairs</label>
+            <input id="maxGC" type="number" min="0" placeholder="none" />
+          </div>
+          <div class="field">
+            <label for="minGU">Min G-U pairs</label>
+            <input id="minGU" type="number" min="0" placeholder="none" />
+          </div>
+          <div class="field">
+            <label for="minAU">Min A-U pairs</label>
+            <input id="minAU" type="number" min="0" placeholder="none" />
+          </div>
+        </div>
+        <div class="field">
+          <label for="rawConstraints">Raw constraint string (auto-synced; editable for <code>CONSECUTIVE</code> etc.)</label>
+          <input id="rawConstraints" class="mono" type="text" value="SHAPE,0" />
+        </div>
+        <div class="field">
+          <label for="locksInput">Locks mask (<code>x</code>=locked, <code>o</code>=designable; length = L)</label>
+          <input id="locksInput" class="mono" type="text" spellcheck="false" placeholder="optional" />
+        </div>
+        <div class="field">
+          <label for="beginSeqInput">Begin sequence (locked base identities; length = L)</label>
+          <input id="beginSeqInput" class="mono" type="text" spellcheck="false" placeholder="optional" />
+        </div>
+      </details>
+
+      <div class="field">
+        <label for="initSeqInput">Warm-start / Eval seq (opt.)</label>
+        <input id="initSeqInput" class="mono" type="text" spellcheck="false" placeholder="ACGU…" />
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>2. Live Progress &amp; Verification</h2>
+        <span class="status-pill" id="resultBadge">Idle</span>
+      </div>
+
+      <div class="progress-wrap">
+        <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+        <div class="metrics-grid">
+          <div class="metric"><span class="metric-label">Base-pair dist</span><strong id="mBp">—</strong></div>
+          <div class="metric"><span class="metric-label">Energy gap</span><strong id="mGap">—</strong></div>
+          <div class="metric"><span class="metric-label">Evaluations</span><strong id="mEvals">—</strong></div>
+          <div class="metric"><span class="metric-label">Elapsed</span><strong id="mTime">—</strong></div>
+          <div class="metric metric-stage"><span class="metric-label">Stage</span><strong id="mStage">—</strong></div>
+        </div>
+        <div id="workerStrip" class="worker-strip hidden"></div>
+      </div>
+
+      <div class="draw-panel">
+        <div class="label-row">
+          <h3>Structure View</h3>
+          <div class="draw-controls">
+            <div class="seg" id="drawStateSeg"></div>
+            <div class="seg" id="drawModeSeg">
+              <button type="button" class="seg-btn is-on" data-mode="target">Target</button>
+              <button type="button" class="seg-btn" data-mode="pred" disabled>Predicted</button>
+            </div>
+            <label class="chk"><input type="checkbox" id="drawLetters" checked /> Letters</label>
+            <button type="button" class="btn btn-ghost btn-sm" id="btnDownloadSvg">SVG</button>
+          </div>
+        </div>
+        <div class="draw-wrap">
+          <svg id="drawSvg" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet" viewBox="0 0 100 60"></svg>
+        </div>
+        <div class="draw-foot">
+          <div class="legend">
+            <span class="lg"><i class="sw sw-a"></i>A</span>
+            <span class="lg"><i class="sw sw-u"></i>U</span>
+            <span class="lg"><i class="sw sw-g"></i>G</span>
+            <span class="lg"><i class="sw sw-c"></i>C</span>
+            <span class="lg"><i class="sw sw-lock"></i>locked</span>
+            <span class="lg"><i class="sw sw-site"></i>aptamer site</span>
+            <span class="lg"><i class="sw sw-pk"></i>pseudoknot</span>
+          </div>
+          <span class="hint" id="drawMsg">Load a puzzle to draw its target structure.</span>
+        </div>
+      </div>
+
+      <div class="field">
+        <div class="label-row">
+          <label for="outputSeq">Best / Designed Sequence</label>
+          <div class="pill-group" id="pairPills"></div>
+        </div>
+        <textarea id="outputSeq" class="mono seq-out" rows="3" readonly placeholder="Sequence appears here during and after solve…"></textarea>
+        <div class="inline-actions">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnCopySeq" disabled>Copy Sequence</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnCopyFasta" disabled>Copy FASTA</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="btnDownloadJson" disabled>Download JSON</button>
+          <span class="hint" id="copyMsg"></span>
+        </div>
+      </div>
+
+      <div id="reasonsBox" class="reasons-box hidden"></div>
+
+      <div id="statesTableWrap" class="hidden">
+        <h3>Per-State Evaluation</h3>
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr><th>State</th><th>Type</th><th>bp</th><th>E(target)</th><th>E(pred)</th></tr>
+            </thead>
+            <tbody id="statesTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="alignmentWrap" class="hidden">
+        <div class="label-row">
+          <h3>Target vs. Predicted Structure</h3>
+          <span class="hint">Green = matched · Red = mismatch</span>
+        </div>
+        <div id="alignmentView" class="alignment mono"></div>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="container footer">
+    <p class="footer-note">
+      Benchmarks, 26 Dec 2026: 95.27% of the 28k Eterna archive (26,439 / 27,753), 99.48% of multi-state switches (7,819 / 7,860), 0 false positives against the exact validator.
+    </p>
+    <p>
+      <strong>RNAnvil Omni</strong> — Rhiju Das, Stanford University · Built in C++17 &amp; WebAssembly.
+      Full CLI portfolio (<code>rnanvil-omni</code>, including optional local NuPACK 3.0.6, OR-Tools CP-SAT, and Sherlock Slurm workflows) is documented in the repository <code>README.md</code> and <code>AGENTS.md</code>.
+    </p>
+    <p class="footer-note">
+      Folding engine credits: <strong>EternaFold</strong> (BSD-3, Stanford / CONTRAfold) ·
+      <strong>LinearFoldE</strong> (Huang et al. 2019, non-fee research/educational redistribution) ·
+      <strong>ViennaRNA</strong> 1.8.5 (with EternaJS ligand patch) &amp; 2.4.9 (University of Vienna TBI, non-fee research/educational redistribution).
+      NuPACK 3.0.6 requires a separate academic license and is available in the local CLI only.
+    </p>
+    <p class="footer-note">
+      Solver credits: several RNAnvil solvers build on <strong>Autokit</strong> (MIT, &copy; 2026 Amit Kohli) &mdash;
+      <a href="https://github.com/apsk14/autokit" target="_blank" rel="noopener noreferrer">github.com/apsk14/autokit</a>,
+      Kohli, Dave, Sodhi, Agrawal, Sankhe, Elmaaroufi, Fu &amp; Zaharia, <em>Auto-evolved Kits for Nucleic Acid Design</em>, arXiv:2612.13014.
+      The single-state <code>solver_c</code> / <code>solver_d</code> escalations are ports of its <code>inv_rna</code> solvers.
+    </p>
+  </footer>
+
+  <script src="presets.js?v=2.1.1-ui6"></script>
+  <script src="library.js?v=2.1.1-ui6"></script>
+  <script src="app.js?v=2.1.1-ui6"></script>
+</body>
+</html>

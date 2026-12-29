@@ -115,7 +115,7 @@ EOF
   echo "[build] Compiling patched ViennaRNA 1.8.5 core..."
   # Fix NULL -> 0 in EternaJS patch for strict Clang 20+ int-conversion checks
   sed -i 's/binding_site_bonus = NULL;/binding_site_bonus = 0;/g' "$V1_SRC/lib/fold.c"
-  for cfile in fold.c params.c energy_par.c utils.c fold_vars.c read_epars.c; do
+  for cfile in fold.c part_func.c params.c energy_par.c utils.c fold_vars.c read_epars.c; do
     obj="$BUILD_TMP/v1_${cfile%.c}.o"
     emcc -O3 -w -fcommon -fgnu89-inline -std=gnu89 -Wno-int-conversion -DHAVE_CONFIG_H \
       -I"$V1_SRC" -I"$V1_SRC/H" -I"$V1_SRC/lib" \

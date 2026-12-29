@@ -1,4 +1,5 @@
 #pragma once
+#include "ensemble.hpp"
 #include "puzzle.hpp"
 #include "validator.hpp"
 #include <cmath>
@@ -45,6 +46,7 @@ namespace rnanvil {
 // sequence); verified identical to 2.1.9 on 4000 random folds.
 // Matches EternaJS / validator: dangles = 2, temperature = 37.0 C.
 class Vienna2Engine {
+    PartitionFunctions pf;
     void* handle = nullptr;
     using fn_fold = float (*)(const char*, char*);
     using fn_energy = float (*)(const char*, const char*, int);
@@ -130,12 +132,37 @@ public:
     std::mutex site_mu;
     int stack_table[6][6] = {};
 
-    ~Vienna2Engine() { stop_site_worker(); }
+#ifndef __EMSCRIPTEN__
+    // Keep the native MFE verdict on the existing 2.1.9 backend. The
+    // optional 2.4.9 PF library has separate globals (37 C, dangles=2).
+    void* pf_handle = nullptr;
+    void load_partition_library(const std::string& path) {
+        if (!available || path.empty() || pf_handle) return;
+        void* lib = dlopen(path.c_str(), RTLD_LOCAL | RTLD_NOW);
+        if (!lib) return;
+        PartitionFunctions api;
+        api.load(lib);
+        if (!api.compute || !api.export_matrix || !api.scale || !api.release) {
+            dlclose(lib);
+            return;
+        }
+        pf_handle = lib;
+        pf = api;
+    }
+#endif
+
+    ~Vienna2Engine() {
+        stop_site_worker();
+#ifndef __EMSCRIPTEN__
+        if (pf_handle) dlclose(pf_handle);
+#endif
+    }
 
     bool init(const std::string& so_path, const std::string& v2_site_path) {
 #if defined(RNANVIL_WASM_V2)
         (void)so_path; (void)v2_site_path;
         site_available = true;   // linked in, no subprocess needed
+        pf = {::pf_fold, nullptr, ::free_pf_arrays, &::pf_scale, nullptr, ::export_bppm};
         p_fold = &::fold;
         p_energy = &::energy_of_structure;
         p_energy_pt = &::energy_of_struct_pt;
@@ -163,6 +190,7 @@ public:
         if (so_path.empty()) return false;
         handle = dlopen(so_path.c_str(), RTLD_LOCAL | RTLD_NOW);
         if (!handle) return false;
+        pf.load(handle);
         p_fold = reinterpret_cast<fn_fold>(dlsym(handle, "fold"));
         p_energy = reinterpret_cast<fn_energy>(dlsym(handle, "energy_of_structure"));
         p_energy_pt = reinterpret_cast<fn_energy_pt>(dlsym(handle, "energy_of_struct_pt"));
@@ -207,6 +235,17 @@ public:
                 stack_table[b][a] = static_cast<int>(std::llround((e2 - e_hp) * 100.0));
             }
         }
+    }
+
+    bool has_partition() const {
+        return available && pf.compute && pf.release && pf.scale && (pf.matrix || pf.export_matrix);
+    }
+
+    bool partition(const std::string& seq, double mfe, Ensemble& result) {
+        if (!available) return false;
+        std::lock_guard<std::mutex> lk(mu);
+        reset_globals();
+        return pf.run(seq, mfe, result);
     }
 
     bool fold(const std::string& seq, std::string& out_struct, double& out_e) {

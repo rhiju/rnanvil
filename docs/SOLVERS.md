@@ -45,17 +45,28 @@ These terms recur in every section below, and in the live readout.
 ## 1. How a puzzle is routed
 
 `src/solver_omni.hpp` is the dispatcher — the same code path for the native CLI and for WASM.
-It looks at the folding engine and the number of states, then hands the puzzle to one or two
-solvers in sequence, splitting the time budget between them:
+Short runs (`< 4 s`), pseudoknot runs, and NuPACK runs spend 100% of their budget in the primary
+pipeline. On longer eligible runs, the final 15%–25% is reserved for **worker-strided v1.1
+endgame specialists** (selected by `seed + worker_id`, inheriting Phase 1/2's incumbent so every
+worker gives real budget to distinct heavy-hitters instead of tiny equal slices). An exact solve
+stops all lanes immediately.
 
-| Puzzle | Phase 1 (budget) | Phase 2 (rest) |
-|---|---|---|
-| `NuPACK`, any shape | `solve_nupack` (whole budget) | — *(native only; WASM reports `unsupported_engine`)* |
-| `EternaFoldThreshknot` **with a pseudoknot** | `solve_tk_worker` (10%, capped 0.8 s, on worker 0 only) | `solve_ef_adjoint_worker` |
-| `LinearFoldE` | `solve_lfe_omni` (whole budget, internally ~35% / ~65%) | — |
-| `Vienna` / `Vienna2` **switch** (≥ 2 states) | `solve_mfe_worker` (15%, capped 3 s; only 5% capped 0.6 s for ≥ 3 states at L ≥ 80) | `sw_omni::solve_switch_omni` |
-| `EternaFold` single-state | `solve_mfe_worker` (10%, capped 1.5 s) | `solve_ef_adjoint_worker` — on some workers only (`(seed+worker)%3==2`, budget ≥ 4 s) |
-| everything else single-state (`Vienna`, `Vienna2`, non-PK `EternaFoldThreshknot`) | `solve_mfe_worker` (40%, capped 12 s) | `single_omni::solve_single_omni` |
+| Puzzle | Phase 1 (budget) | Phase 2 (rest of primary) | v1.1 Endgame Lanes (`seed + worker_id`, final 15%–25%) |
+|---|---|---|---|
+| `NuPACK`, any shape | `solve_nupack` (whole budget) | — *(native only; WASM reports `unsupported_engine`)* | — |
+| `EternaFoldThreshknot` **with a pseudoknot** | `solve_tk_worker` (10%, capped 0.8 s, on worker 0 only) | `solve_ef_adjoint_worker` | — |
+| `LinearFoldE` | `solve_lfe_omni` (80% budget, internally ~35% / ~65%) | — | Even: `ef_fast_polish`; Odd: `ef_fast_polish` → `motif_cegar` |
+| `Vienna` / `Vienna2` **switch** (≥ 2 states) | `solve_mfe_worker` (15%, capped 3 s; 5% capped 0.6 s for ≥ 3 states at L ≥ 80) | `sw_omni::solve_switch_omni` | `switch_polish` (final 15% when budget ≥ 6 s) |
+| `EternaFold` single-state | `solve_mfe_worker` (10%, capped 1.5 s) | `solve_ef_adjoint_worker` (on `(seed+worker)%3==2`, else `solve_single_omni`) | 3 lanes: `ef_fast_polish`→`ef_sa_bp1`, `ef_fast_polish`→`motif_cegar`, `ef_sa_bp1`→`p100b` |
+| `Vienna` single-state | `solve_mfe_worker` (40%, capped 12 s) | `single_omni::solve_single_omni` | 4 lanes: `p100b`→`p99_cegar`, `p97`→`motif_cegar`, `p99_cegar`→`solver_f`, `boltz_v1`→`p100b` |
+| `Vienna2` single-state | `solve_mfe_worker` (40%, capped 12 s) | `single_omni::solve_single_omni` | 4 lanes: `p100b`→`motif_cegar`, `boltz_v2`→`solver_f`, `p99_cegar`→`p100b`, `solver_f`→`boltz_v2` |
+| non-PK `EternaFoldThreshknot` | `solve_mfe_worker` (40%, capped 12 s) | `single_omni::solve_single_omni` | — |
+
+Both Boltzmann lanes require `L ≤ 800` and a loaded partition API (`libRNA_eterna.so` / `rnanvil.wasm`
+for Vienna 1.8.5, `libRNA_pf249.so` / `rnanvil_v2.wasm` for Vienna 2.4.9); otherwise they fall back
+to `solver_f` / `motif_cegar`. See the individual porting & benchmark reports:
+[PORT_VQUOTA.md](PORT_VQUOTA.md), [PORT_BOLTZ.md](PORT_BOLTZ.md), [PORT_EFSW.md](PORT_EFSW.md),
+[PORT_CEGAR.md](PORT_CEGAR.md), and [PORTING_REPORT.md](PORTING_REPORT.md).
 
 Two details that matter in practice:
 
@@ -207,6 +218,62 @@ answer is not simply "the lowest-energy structure" — a helix can be missed bec
 of the beam, not because it was unfavourable. A repair that assumes exact MFE semantics will
 chase the wrong defect, so stage 2 is written against what the beam actually keeps.
 
+### `solver_p97.hpp` — tie-aware adversary search (`p97::solve_p97`)
+Faithful port of `omni_plugins/p97_quota.py` for Vienna 1.8.5. Seeds its rival bank with
+whole-stem deletions, terminal breaks, and internal 2-pair deletions, maintains a loop-scoped
+unit sensitivity landscape with exact incremental margin keys, protects the defect neighborhood
+during external quota projection, and switches to a tie-aware pressure finish (`bp ≤ 2` or
+`gap ≤ 0.5`) keeping exact energy ties eligible for Vienna traceback (`p97_adv`, `p97_proj`, `p97_tie`).
+
+### `solver_p100b.hpp` — coordinated helix & template search (`p100b::solve_p100b`)
+Faithful port of `omni_plugins/p100b_quota.py` across Vienna, Vienna2, EternaFold, and
+LinearFoldE. Builds a per-helix pattern library (2–6 bp GC/AU/GU blocks, tandem wobbles,
+closing/loop mismatches), learns successful helix+flank templates across a 16-elite archive,
+and screens against local arc-difference competitors with noisy shortlists (`p100b_helix`,
+`p100b_tmpl`, `p100b_polish`).
+
+### `solver_f.hpp` — capped-subtree redesign & tunnelling (`solver_f::solve_solver_f`)
+Faithful port of `omni_plugins/solver_f_quota.py` for Vienna and Vienna2. Extracts closed
+defect neighborhoods (`L_sub ≤ 65`) with correctly folded child subtrees replaced by locked
+10-nt `GUCGAAAGAC` caps, runs nested fast local SA across directed GC/AU/GU pair transfers
+paired with external donor swaps, pre-screens against a 96-entry rival bank, and combines a
+6-member crossover population with ±1–2 pair slack-tunnelling and snapback (`sf_cap`, `sf_xover`,
+`sf_tunnel`, `sf_sa`).
+
+### `solver_cegar_lns.hpp` — dependency-free C++17 CEGAR / LNS / P99 (`cegar_lns::solve_motif_cegar`, `solve_p99_cegar`)
+Pure-C++17, zero-dependency replacement for the OR-Tools CP-SAT family (`p99_quota.py`,
+`motif_clamp_solver.py`, `lns_cpsat_polish.py`, `ef_cegar_sat.py`) running natively and in
+WebAssembly across Vienna, Vienna2, EternaFold, and LinearFoldE. Uses branch-and-bound with
+forward-checking over 9–15 unit local windows + external donor pairing, enforces exact locks,
+quotas, `CONSECUTIVE_*`, and pairwise stack bounds, and iteratively adds counterexample MFE
+folds and local splices as CEGAR rival cuts (`cegar_bnb`, `cegar_clamp`, `cegar_lns`,
+`p99_cuts`, `p99_bnb`).
+
+### `solver_boltz_v1.hpp` & `solver_boltz_v2.hpp` — Boltzmann BPP / NED polishers (`boltz_v1::solve_boltz_v1`, `boltz_v2::solve_boltz_v2`)
+Faithful ports of `omni_plugins/boltz_bpp_polish.py` (Vienna 1.8.5) and
+`omni_plugins/v2_boltz_repair.py` (Vienna 2.4.9 PF + 2.1.9/2.4.9 MFE), built on the shared
+`Ensemble` partition-function facility (`src/ensemble.hpp`). Vienna 1 uses multi-factor
+`pf_scale` retry (`1.07..1.40`), dangles=2 ensemble likelihood with dangles=1 MFE validation,
+NED/LFD/NLL diagnostics, and alternating smooth-only vs mixed phases (`boltz_v1_smooth`,
+`boltz_v1_mix`, `boltz_v1_esc`). Vienna 2 adds a dedicated width-6 BPP-guided quota-downgrade
+beam (`boltz_v2_down`) for topology-perfect over-quota states alongside defect-weighted NED
+repair (`boltz_v2_ned`, `boltz_v2_esc`).
+
+### `solver_ef_polish.hpp` — EternaFold & LinearFoldE surgical polish and SA (`ef_polish::solve_ef_fast_polish`, `solve_ef_sa_bp1`)
+Faithful ports of `omni_plugins/ef_fast_polish.py` (64-rival CEGAR surgical polisher with
+exact LinearFoldE outer-CG/inner-UA stack correction, 5-sequence beam, and sideways search:
+`ef_fast_cegar`, `ef_fast_2opt`) and `omni_plugins/ef_sa_bp1.py` (exhaustive 1-unit sweep +
+defect-focused radius-2/3/5 SA with dual `by_bp`/`by_gap` restarts and exact contrafold
+certification: `ef_sa_sweep`, `ef_sa_cool`).
+
+### `solver_switch_polish.hpp` — exact-rival multi-state switch polisher (`sw_polish::solve_switch_polish`)
+Faithful port of `omni_plugins/switch_polish.py` for 2–4 state Vienna and Vienna2 switches
+(including legacy and `fold_version ≥ 2` aptamers). Enumerates up to 256 lock-compatible
+assignments per union component (`≤ 24` nt, with bounded walks on larger components),
+combines component + quota-donor swaps and pairwise component merges, and screens against
+per-state 64-rival banks using exact `state_energy` with ligand bonuses (`sw_pol_comp`,
+`sw_pol_pair`, `sw_pol_lns`).
+
 ### `solver_nupack.hpp` — NuPACK 3.0.6 (`solve_nupack`) — **native only**
 Not available in the browser; the WASM build returns `unsupported_engine`. Two things make
 NuPACK its own solver:
@@ -229,6 +296,7 @@ NuPACK its own solver:
 | `solver_openings.hpp` | Builds the **starting sequence**. Thermodynamic, quota-, lock- and `CONSECUTIVE_*`-aware: scarce GC goes on lone/short/triloop/hairpin/multiloop closing pairs, GU goes deep inside long interior stems away from hairpins, bulges and junctions, and an exact `stack_table` 1D DP orients each stem to avoid +1.00 UG/GU seams and over-long G runs. Also builds the `TargetGraph` (stems, depths, bipartite components) that the solvers navigate. |
 | `polisher_u1.hpp` | The **repair layer** (2,743 lines, the largest single file). Takes any candidate — from `--init-seq`, from `inv_rna`, from another solver — and makes locks, canonical target pairs, GC/GU/AU budgets and `CONSECUTIVE_*` caps *strictly* satisfied while minimising the change in target energy and preserving the rival gap. It also owns the near-miss ladder you see as `u1_p1_1pos` → `u1_p2_donor` → `u1_p3_motif` → `u1_p4_2pos` → `u1_p6_beam`. |
 | `solver_single_v2.hpp` | Exact **quota arithmetic** (`QuotaBounds`: effective `[lo, hi]` per pair kind, propagating complementary bounds and locked pairs), per-pair structural leverage for biasing swaps, and the motif descriptors (hairpin 3/4/5+, 1×1, 1×2, 2×2, bulge, multiloop) that the loop-boost moves key off. |
+| `ensemble.hpp` | Owned zero-based pair and unpaired probabilities plus ensemble free energy from either Vienna engine. Use one thread per process. |
 | `engine_hub.hpp` | Routes every evaluation to the right engine — Vienna 1.8.5, Vienna2 2.1.9, EternaFold, LinearFoldE, NuPACK — behind one interface, and returns per-state `bp`, `gap` and energies. |
 | `validator.hpp` | Scores a design exactly as the game does. This is what makes `FP = 0` checkable: a solver's claim of "solved" is re-verified here. |
 
@@ -248,6 +316,14 @@ exact move being tried. The prefix tells you which solver is running:
 | `ef_adjoint:*` | `solver_ef_adjoint` |
 | `tk_*` | `solver_tk` |
 | `lfe_*` | `solver_lfe` (`lfe_ef_surr` = stage 1 surrogate, `lfe_polish` = stage 2) |
+| `p97_*` | `solver_p97` (`p97_adv`, `p97_proj`, `p97_tie`) |
+| `p100b_*` | `solver_p100b` (`p100b_helix`, `p100b_tmpl`, `p100b_polish`) |
+| `sf_*` | `solver_f` (`sf_cap`, `sf_xover`, `sf_tunnel`, `sf_sa`) |
+| `cegar_*`, `p99_*` | `solver_cegar_lns` (`cegar_bnb`, `cegar_clamp`, `cegar_lns`, `p99_cuts`, `p99_bnb`) |
+| `boltz_v1_*` | `solver_boltz_v1` (`boltz_v1_smooth`, `boltz_v1_mix`, `boltz_v1_esc`) |
+| `boltz_v2_*` | `solver_boltz_v2` (`boltz_v2_down`, `boltz_v2_ned`, `boltz_v2_esc`) |
+| `ef_fast_*`, `ef_sa_*` | `solver_ef_polish` (`ef_fast_cegar`, `ef_fast_2opt`, `ef_sa_sweep`, `ef_sa_cool`) |
+| `sw_pol_*` | `solver_switch_polish` (`sw_pol_comp`, `sw_pol_pair`, `sw_pol_lns`) |
 | `np_*` | `solver_nupack` |
 
 The web app strips the `sw_omni_` prefix in the per-worker chips to keep them narrow, so a chip

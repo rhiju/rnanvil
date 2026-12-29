@@ -33,7 +33,7 @@
       $("mStage").textContent = stageShown;
     }, wait);
   }
-  const ASSET_VER = "2.1.1-omni-adjoint";
+  const ASSET_VER = "2.2.0-v1.1-omni";
 
   function createRNAnvilWorker() {
     if (window.__RNANVIL_STANDALONE__ && typeof window.__RNANVIL_STANDALONE__.createWorker === "function") {

@@ -106,7 +106,7 @@ echo "Jobs     : $JOBS"
 
 # 1. Patched ViennaRNA 1.8.5 (libRNA_eterna.so)
 if has_engine v1; then
-  if [ -f "$PREFIX/libRNA_eterna.so" ]; then
+  if [ -f "$PREFIX/libRNA_eterna.so" ] && nm -g "$PREFIX/libRNA_eterna.so" | grep -E " T _?pf_fold$" >/dev/null; then
     echo "[v1] Already installed: $PREFIX/libRNA_eterna.so"
   else
     echo "[v1] Building patched ViennaRNA 1.8.5 -> $PREFIX/libRNA_eterna.so"
@@ -121,7 +121,7 @@ if has_engine v1; then
       CFLAGS='-O3 -fPIC -w -fcommon -fgnu89-inline -std=gnu89'
     gcc -O3 -fPIC -w -fcommon -fgnu89-inline -std=gnu89 -shared "$NOUNDEF" \
       -DHAVE_CONFIG_H -I. -IH -Ilib \
-      lib/fold.c lib/params.c lib/energy_par.c lib/utils.c lib/fold_vars.c lib/read_epars.c \
+      lib/fold.c lib/part_func.c lib/params.c lib/energy_par.c lib/utils.c lib/fold_vars.c lib/read_epars.c \
       -lm -o "$PREFIX/libRNA_eterna.so"
   fi
 fi
@@ -153,7 +153,7 @@ fi
 
 # 3. ViennaRNA 2.4.18 soft-constraint aptamer driver (vienna2_site)
 if has_engine v2site; then
-  if [ -x "$PREFIX/vienna2_site" ]; then
+  if [ -x "$PREFIX/vienna2_site" ] && [ -f "$PREFIX/libRNA_pf249.so" ]; then
     echo "[v2site] Already installed: $PREFIX/vienna2_site"
   else
     # 2.4.9, not 2.4.18: eterna-validator/engines/README.md records that 2.4.18
@@ -170,13 +170,20 @@ if has_engine v2site; then
     cd "ViennaRNA-$V2SITE_VER"
     # shellcheck disable=SC2086
     ./configure --without-perl --without-python --without-python3 --without-kinfold \
-      --without-forester --without-rnalocmin --without-doc --disable-lto $OPENMP_CONFIGURE \
+      --without-forester --without-rnalocmin --without-doc --with-pic --disable-lto $OPENMP_CONFIGURE \
       CFLAGS='-O2 -w -fcommon' CXXFLAGS='-O2 -w'
     make -j"$JOBS"
     # shellcheck disable=SC2086
     gcc -O2 -w -Isrc "$REPO_ROOT/engine_src/vienna_site_sc.c" src/ViennaRNA/.libs/libRNA.a \
       -lm "$CXXLIB" -lpthread $OPENMP_LD -o "$PREFIX/vienna2_site"
     chmod +x "$PREFIX/vienna2_site"
+    # Pull the legacy PF entry points from the same PIC archive as the
+    # aptamer helper. The MFE library stays at 2.1.9.
+    pf_symbol=pf_fold
+    if [ "$(uname -s)" = Darwin ]; then pf_symbol=_pf_fold; fi
+    # shellcheck disable=SC2086
+    gcc -shared "$NOUNDEF" "-Wl,-u,$pf_symbol" src/ViennaRNA/.libs/libRNA.a \
+      -lm "$CXXLIB" -lpthread $OPENMP_LD -o "$PREFIX/libRNA_pf249.so"
   fi
 fi
 

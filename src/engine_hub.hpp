@@ -86,6 +86,9 @@ struct EngineHub {
 
         v1.init(libv1);
         v2.init(libv2, v2site);
+#ifndef __EMSCRIPTEN__
+        v2.load_partition_library(env_or("RNANVIL_LIBPF2", find_in("libRNA_pf249.so", "")));
+#endif
         ef.load(efpar, cfbin);
         lfe.init(lfebin);
         np.init(libnp, nphome);

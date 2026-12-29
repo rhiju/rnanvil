@@ -1,4 +1,5 @@
 #pragma once
+#include "ensemble.hpp"
 #include "puzzle.hpp"
 #include "validator.hpp"
 #include <cmath>
@@ -29,6 +30,7 @@ namespace rnanvil {
 // In-process dlopen(RTLD_LOCAL) binding to patched ViennaRNA 1.8.5 (libRNA_eterna.so)
 // Matches EternaJS / validator: dangles = 1, temperature = 37.0 C.
 class Vienna1Engine {
+    PartitionFunctions pf;
     void* handle = nullptr;
     using fn_fold = float (*)(const char*, char*);
     using fn_fold_site = float (*)(const char*, char*, int, int, int, int, int);
@@ -62,6 +64,7 @@ public:
     bool init(const std::string& so_path) {
 #if defined(RNANVIL_WASM_V1)
         (void)so_path;
+        pf = {::pf_fold, ::init_pf_fold, ::free_pf_arrays, &::pf_scale, &::pr, nullptr};
         p_fold = &::fold;
         p_fold_site = &::fold_with_binding_site;
         p_energy = &::energy_of_struct;
@@ -85,6 +88,7 @@ public:
         if (so_path.empty()) return false;
         handle = dlopen(so_path.c_str(), RTLD_LOCAL | RTLD_NOW);
         if (!handle) return false;
+        pf.load(handle);
         p_fold = reinterpret_cast<fn_fold>(dlsym(handle, "fold"));
         p_fold_site = reinterpret_cast<fn_fold_site>(dlsym(handle, "fold_with_binding_site"));
         p_energy = reinterpret_cast<fn_energy>(dlsym(handle, "energy_of_struct"));
@@ -122,6 +126,29 @@ public:
     }
 
     // Call under mutex OR from single-threaded forked worker
+    // Vienna 1.x ensemble weights count both dangling ends. Only the
+    // energies for scaling and target likelihood use this convention.
+    double ensemble_energy(const std::string& seq, const std::string& st) {
+        if (!available || !p_dangles) return 0;
+        std::lock_guard<std::mutex> lk(mu);
+        reset_globals();
+        *p_dangles = 2;
+        double energy = p_energy(seq.c_str(), st.c_str());
+        *p_dangles = 1;
+        return energy;
+    }
+
+    bool has_partition() const {
+        return available && pf.compute && pf.release && pf.scale && (pf.matrix || pf.export_matrix);
+    }
+
+    bool partition(const std::string& seq, double mfe, Ensemble& result) {
+        if (!available) return false;
+        std::lock_guard<std::mutex> lk(mu);
+        reset_globals();
+        return pf.run(seq, mfe, result);
+    }
+
     bool fold(const std::string& seq, std::string& out_struct, double& out_e) {
         if (!available) return false;
         std::lock_guard<std::mutex> lk(mu);

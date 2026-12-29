@@ -50,7 +50,7 @@ def _first_existing(*candidates: str) -> str:
 
 
 def _resolve_libv1() -> str:
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     ghome = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
     eng_dir = os.environ.get("RNANVIL_ENGINES_DIR", "")
     rnanvil_dir = str(HERE.parent) if HERE.name == "omni_plugins" else (str(HERE.parents[1]) if len(HERE.parents) >= 2 else "")
@@ -66,7 +66,7 @@ def _resolve_libv1() -> str:
 
 
 def _resolve_v2site() -> str:
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     ghome = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
     eng_dir = os.environ.get("RNANVIL_ENGINES_DIR", "")
     rnanvil_dir = str(HERE.parent) if HERE.name == "omni_plugins" else (str(HERE.parents[1]) if len(HERE.parents) >= 2 else "")

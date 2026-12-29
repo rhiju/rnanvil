@@ -65,7 +65,7 @@ def _first_existing(*candidates: str) -> str:
 
 
 def resolve_tools() -> Dict[str, str]:
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     ghome = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
     rnanvil_root = HERE.parent if HERE.name == "omni_plugins" else (HERE.parents[1] if len(HERE.parents) >= 2 else HERE)
     rnanvil_u1v2 = _first_existing(

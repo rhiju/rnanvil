@@ -206,6 +206,8 @@ struct Puzzle {
     ConstraintSpec con;
     int n = 0;
     int n_pairs_0 = 0;
+    int n_lone_pairs = 0;
+    bool has_lone = false;
     bool valid = true;
     std::string err;
 
@@ -374,7 +376,19 @@ inline Puzzle build_puzzle(const std::string& id, const std::string& title, cons
         pz.err = pz.con.parse_err;
         return pz;
     }
-    for (int i = 0; i < pz.n; ++i) if (pz.states[0].target_pt[i] > i) ++pz.n_pairs_0;
+    const auto& pt0 = pz.states[0].target_pt;
+    for (int i = 0; i < pz.n; ++i) {
+        int j = pt0[i];
+        if (j > i) {
+            ++pz.n_pairs_0;
+            if (!pz.states[0].has_pk) {
+                bool in_ok = (i + 1 < pz.n && j - 1 >= 0 && pt0[i + 1] == j - 1);
+                bool out_ok = (i - 1 >= 0 && j + 1 < pz.n && pt0[i - 1] == j + 1);
+                if (!in_ok && !out_ok) ++pz.n_lone_pairs;
+            }
+        }
+    }
+    pz.has_lone = (pz.n_lone_pairs > 0);
     return pz;
 }
 

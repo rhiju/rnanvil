@@ -52,7 +52,7 @@ def _first_existing(*candidates: str) -> str:
 
 
 def _resolve_inv_work(override: str = "") -> str:
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     ghome = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
     return _first_existing(
         override,

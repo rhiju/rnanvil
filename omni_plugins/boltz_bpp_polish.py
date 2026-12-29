@@ -40,7 +40,7 @@ def _first_existing(*cands: str) -> str:
 
 
 def _resolve_inv_rna_work() -> str:
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     ghome = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
     return _first_existing(
         os.environ.get("INV_RNA_WORK", ""),
@@ -52,7 +52,7 @@ def _resolve_inv_rna_work() -> str:
 
 
 def _resolve_libv1_eterna() -> str:
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     ghome = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
     eng_dir = os.environ.get("RNANVIL_ENGINES_DIR", "")
     here = Path(__file__).resolve()

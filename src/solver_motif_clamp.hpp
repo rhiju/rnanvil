@@ -625,6 +625,48 @@ struct Designer {
         if (!best.empty() && !x.done()) redesign(best,fixed,1300,.5);
     }
 
+    // Keep global folding and quota accounting, but restrict mutations to
+    // the two arms, competing arcs and junction around the selected defect.
+    void window(const State& st,int focus,int round) {
+        Puzzle sub=x.p;
+        sub.begin_seq=st.seq;
+        sub.locked.assign(sub.n,true);
+        int radius=4+4*(round%3);
+        auto expose=[&](int pos) {
+            for (int i=std::max(0,pos-radius);i<=std::min(sub.n-1,pos+radius);++i) {
+                sub.locked[i]=x.p.locked[i];
+                int j=x.g.pt0[i];
+                if (j>=0) sub.locked[j]=x.p.locked[j];
+            }
+        };
+        for (int i:{focus,x.g.pt0[focus]}) {
+            expose(i);
+            if (st.pred_pt[i]>=0) expose(st.pred_pt[i]);
+        }
+        int root=parent[focus];
+        if (root>=0) {
+            expose(root);
+            for (int child:x.g.children[root+1]) expose(child);
+        }
+        for (const auto& stem:x.g.stems) {
+            bool intact=true;
+            for (auto [i,j]:stem.pairs) if (st.pred_pt[i]!=j) intact=false;
+            if (intact) for (auto [i,j]:stem.pairs) sub.locked[i]=sub.locked[j]=true;
+        }
+        if (std::find(sub.locked.begin(),sub.locked.end(),false)==sub.locked.end()) return;
+        sub.locks.resize(sub.n);
+        for (int i=0;i<sub.n;++i) sub.locks[i]=sub.locked[i]?'x':'o';
+        auto graph=TargetGraph::build(sub);
+        SolveOutcome local;
+        double now=now_sec();
+        double end=std::min(x.deadline,now+std::min(.35,(x.deadline-now)*.25));
+        cegar_lns::solve_motif_cegar(sub,graph,x.hub,end,x.stop,0,int(x.rng()&0x7fffffff),
+                                     local,{st.seq},true);
+        x.out.evals+=local.evals;
+        if (!local.seq.empty() && local.seq!=st.seq && x.legal(local.seq))
+            record(local.seq,"mclamp_locked",x.hub.evaluate(x.p,local.seq));
+    }
+
     void run(const std::vector<std::string>& init,bool only) {
         for (auto& u:x.units) if (!u.size) return;
         if (x.p.con.min_pairs>int(x.g.pairs_0.size())) return;
@@ -645,7 +687,7 @@ struct Designer {
         }
         if (x.done() || x.elite.empty() || movable.empty()) return;
         full.prime();
-        if (init.empty()) {
+        if (init.empty() && x.p.n<=120) {
             State work=x.elite[0];
             for (auto it=x.g.pairs_0.rbegin();it!=x.g.pairs_0.rend() && !x.done();++it) {
                 int i=it->first;
@@ -668,8 +710,14 @@ struct Designer {
             if (missing.empty()) for (auto [i,j]:x.g.pairs_0) missing.push_back(i);
             if (missing.empty()) return;
             int i=missing[x.rng()%missing.size()];
+            if (x.p.n>120 || round%4==3) window(st,i,round);
+            if (x.done()) break;
             auto patched=clamp(st,i,round%4,false);
             if (x.done()) break;
+            if (x.p.n>120) {
+                judge(patched,"mclamp_window");
+                continue;
+            }
             if (round%2==0) exposed(st,i,round);
             if (stalled && round%5==3 && x.p.n<=140) refine(st.seq,{},900);
             if (st.bp<=6) repair(st,i,round);
@@ -682,7 +730,7 @@ inline void solve_motif_clamp(const Puzzle& pz,const TargetGraph& g,EngineHub& h
                               double deadline,std::atomic<bool>& stop_flag,
                               int worker_id,int seed,SolveOutcome& out,
                               const std::vector<std::string>& init_seqs={},bool polish_only=false) {
-    if (out.solved || stop_flag.load() || now_sec()>=deadline || !pz.valid ||
+    if (out.solved || stop_flag.load() || now_sec()>=deadline || !pz.valid || pz.n<=0 || pz.n>400 ||
         pz.states.size()!=1 || pz.states[0].has_pk || pz.con.req_pseudoknot ||
         (pz.folder!="Vienna" && pz.folder!="Vienna2") || !hub.supports(pz) ||
         (pz.folder=="Vienna2" && pz.states[0].uses_loop_site() && !hub.v2.site_available)) return;

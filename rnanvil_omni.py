@@ -70,7 +70,7 @@ def _first_existing(*candidates: str) -> str:
 
 
 def detect_env() -> Dict[str, str]:
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     ghome = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
     eng_dir = os.environ.get("RNANVIL_ENGINES_DIR", _first_existing(
         f"{HERE}/engines",

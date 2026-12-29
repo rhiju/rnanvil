@@ -110,7 +110,7 @@ done
 Emscripten 7.0.5 passed both syntax checks with zero errors. The check translation unit consisted of `#include "solver_cegar_lns.hpp"`.
 
 ```bash
-EM=/home/rhiju/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
+EM=$HOME/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
 for v in 1 2; do
   echo '#include "solver_cegar_lns.hpp"' |
     "$EM" -std=c++17 -Isrc -Isrc/efadj -DRNANVIL_WASM_V$v -fsyntax-only -x c++ -

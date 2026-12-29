@@ -1,4 +1,8 @@
 #pragma once
+#if defined(RNANVIL_WASM_LFE) && !defined(__EMSCRIPTEN__)
+// engine_lfe.hpp declares the in-process wrapper only under Emscripten.
+extern "C" int rnanvil_lfe_fold_inproc(const char*, char*, double*);
+#endif
 #include "engine_hub.hpp"
 #include "polisher_u1.hpp"
 #include "puzzle.hpp"

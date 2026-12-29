@@ -141,7 +141,7 @@ A separate native AddressSanitizer and UndefinedBehaviorSanitizer harness checke
 **Emscripten.** Both header-only translation units below passed with zero errors. This verifies compilation only. Browser runtime and deployment were outside this change.
 
 ```bash
-em=/home/rhiju/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
+em=$HOME/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
 for mod in V1 V2; do
 printf '#include "solver_ef_polish.hpp"\n#include "solver_switch_polish.hpp"\n' | "$em" -x c++ -std=c++17 -Isrc -Isrc/efadj -DRNANVIL_WASM_$mod -fsyntax-only - && echo "$mod OK"
 done

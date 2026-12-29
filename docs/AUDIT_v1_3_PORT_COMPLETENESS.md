@@ -87,56 +87,56 @@ All six inv files are **runners without standalone A–E implementations**. Call
 
 Estimates are engineering days including targeted tests, assuming existing engines and access to relevant references. S = 1–3, M = 4–10, L = 11–30, XL = over 30. Risk concerns behavior, resource use and verification. Estimates overlap where one implementation closes several gaps. External rows estimate comparison first. Unknown rights or missing sources do not prove prohibition.
 
-| Missing capability | Blocker | Evidence, effort and risk or workaround |
-|---|---|---|
-| V2 P97 | UNFINISHED | S, low. P:710, D:414–447. Add a lane and exercise raw versus adapted starts |
-| EF full D | UNFINISHED | S, medium. P:727, D:177–234,452–463. Test EF scoring under locks |
-| EF P99 | UNFINISHED | S, medium. P:735, D:456 invokes the non-P99 flag. Compare `cegar_lns:769–784` |
-| LF A | UNFINISHED | S, medium. P:751, D:467–474. Check proxy costs against real beam folds |
-| LF D | UNFINISHED | S, medium. P:753, shared eligibility `inv_de:1332–1338` |
-| LF C | UNFINISHED | S, medium. P:754, `inv_c:833–840` uses the same gate |
-| LF p100b | UNFINISHED | S, medium. P:756, `p100b:367–371` enables EF/LF. Budget real rescoring |
-| V B on lengths 121–399 | UNFINISHED | S, low. P:457–465 schedules all five on ordinary short singles. D:394–395 substitutes P94 above 120 |
-| V P94 on lengths ≤120 | UNFINISHED | S, low. P:699 has no such threshold. D:394–395 selects B instead |
-| Broader low-GC starts | UNFINISHED | S, medium. P:435,462,696–697,721–722 can go to 25 or 40. D:250–255,379,417 gates the dedicated search at 1. A separate cold opening in `mfe:623–627` reaches eligible cases through 35 (`openings:181–187`). Native NP also uses a V2 surrogate and direct AU opening at `nupack:2490–2554` |
-| V clamp beyond 120 and locked subsolves | UNFINISHED | M, medium. `motif_clamp_solver.py:1340,1473–1555` runs restricted RNAnvil and inv portfolios plus optional CEGAR. D:378–385 and `motif_clamp:625–690` do not reproduce that chain |
-| V/V2 Boltzmann range and fallback | UNFINISHED | M, medium. D:376–377,415 caps both at 800. V2 also excludes aptamers and requires PF even though `v2_boltz_repair.py:345,445–510` has downgrade and PF-off search. P:713 schedules without that guard. Verify site correctness before extending |
-| Original A factor optimization | UNFINISHED | L, high. `inv_ab:257–269` bounds domain products. `docs/PORT_INV_AB.md:29–31` reports replacement of CP-SAT. No original A here to verify exact semantics |
-| K-best completion, inverse, PF and subfold callbacks across inverse and quota ports | UNFINISHED | L, high. Compare `solver_d_warm.py:825,1282,1348`, `p97_quota.py:444,1526`, backend DP above, `docs/PORT_INV_DE.md:34–36`, `docs/PORT_VQUOTA.md:34–36`. Some paths do call inverse, e.g. `inv_c:544–574`. Availability of the library alone does not restore every use |
-| P94 CP optimization | UNFINISHED | M, high. `p94_quota.py:788,913–1048` versus seven-unit, 12,000-node block limits in `p94_p100a:317,344,801` |
-| P100a constraint search | UNFINISHED | M, high. `p100a_quota.py:502–509,763,1237` versus same bounded block engine |
-| P99 broad active set, slack and penalty objective | UNFINISHED | L, high. `p99_quota.py:1352–1390,1423–1507,2067` can optimize all mutable units or expanded neighborhoods with hints, indexed energies and slack. Optional Numba/CP dependency. C++ shares local search and a short U1 sweep |
-| LNS joint rival cuts and adaptive enlargement | UNFINISHED | L, high. `lns_cpsat_polish.py:827–890,935,1066–1101,1260–1267,1949–1958,2040` permits conditional strict margins, run and quota constraints, expansion to 56 positions and suboptimal rivals |
-| Motif CEGAR whole unlocked set and optimized ΔΔG clamps | UNFINISHED | L, high. `motif_cegar.py:1441,1525–1538,1726–1763,2600–2613,3010–3024` can activate every unlocked base at length ≤55 by default (line 3150). Clamp imports it at `motif_clamp_solver.py:52,1552–1555` |
-| EF/LF joint score-table optimization | UNFINISHED | L, high. `ef_cegar_sat.py:154–243,293–354` optimizes capped worst margin less 120 per changed base under joint constraints. No equivalent objective in D:456,472 |
-| LF bulge-layout stack DP | UNFINISHED | M, medium. `lfe_polish.py:2540,2659,2769,3437` versus `lfe:81–117` |
-| LF subdomain prepolish | UNFINISHED | M, medium. `lfe_polish.py:1367,3598,3877` lacks a corresponding LF production phase |
-| LF explicit repair beam and surrogate-off schedule | UNFINISHED | L, high. `lfe_polish.py:2984,3563,3681`, P:1202–1214. `lfe:117–296` local search and the engine's folding beam are different operations |
-| Switch P4 beyond four states | UNFINISHED | M, medium. `switch_polish_p4.py:433–449` iterates required states. `switch_polish:445–447` returns above four. This affects polishing, not all switch solving |
-| P4 kick/SA tail and dedicated fallback seeds | UNFINISHED | M, medium. `switch_polish_p4.py:730–784,821–846` versus `switch_polish:419–448` ending after plateau escape. Other annealers do not supply this handoff |
-| R6 specialist repeat/branch coverage | UNFINISHED | L, high. `docs/PORT_R6_CLAMP.md:86` explicitly limits scope. Reconcile originals before coding |
-| Unmatched s1/s2/p1 and q2 jobs above | UNFINISHED | S per file to compare, M–L per unique search, high uncertainty. No proof these are all distinct |
-| Unmatched r2–r7, v2 and named kit switch jobs above | UNFINISHED | S per file to compare, M–L per distinct search, high uncertainty. Include r6_8691831 repeated priority seeds |
-| EF o1/o2 jobs | UNFINISHED | S per file to compare, M–L per distinct search, high uncertainty |
-| Remaining TK pk agents | UNFINISHED | S per file to compare, M–L per distinct search, high uncertainty. Freeze a reference library manifest first |
-| Tier selection and time/seed policies | UNFINISHED | M, medium. Implement P:429–795 as a selectable strategy queue, including cold and warm retries. D:306–367 samples a subset |
-| Classified seed pools and ordered finishers | UNFINISHED | M, medium. Preserve feasible, infeasible, surrogate and switch candidates, pass them through P:1439–1678 with explicit total-time accounting |
-| Donor-probe relay | UNFINISHED | M, medium. Preserve donor ranking and alternating stages in `relay_repro.py:77–295,513–575` |
-| EF hybrid portfolio | UNFINISHED | M, medium. Restore the size/seed decisions in `ef_hybrid_runner.py:181–202,255–262` |
-| NP-free quota and switch transformations | UNFINISHED | M, medium. Extract mask, domain filtering and repair from `nupack:65–138,339,808` behind a scoring interface. Apply NP-specific GU exclusions only where appropriate |
-| NP inv A/C/D/E and p100b even with native NP | UNFINISHED | L, high. P:778–787. D:45–49 and inv eligibility bypass this combination. Requires a permitted oracle for validation |
-| NP engine, nested scoring and ligand ABI | TECHNICAL | `src/engine_nupack.hpp:32–62` loads a host .so with dlopen/dlsym. `nupack:20–30` is a WASM stub. A separately authorized static build with parameters could replace the ABI. Rights unresolved below |
-| NP PK process isolation | TECHNICAL | No POSIX fork, pipes, kill or waitpid in this browser build. Use a fresh isolated module/worker per call with an outer watchdog if licensed. See below |
-| External Judge, dynamic kit execution and overrides | TECHNICAL | P:361–428,971–974,1024–1068 runs Python processes and signals process groups. Browser workers can run a fixed registry. Independent Judge parity needs a separately ported validator or offline comparison |
-| Runner CLI, core monkeypatches and raw-loader plumbing | NOT-A-SOLVER | Six adapters above plus two repro loaders. Preserve their substantive backend behavior separately |
-| Native external EF/TK certification | TECHNICAL | `src/engine_efold.hpp:1373` uses popen. `src/engine_hub.hpp:141–143,196–235` disables it in WASM. Could link a second verifier or check offline |
-| Native executable LF and V2 site drivers, runtime engine overrides | TECHNICAL | `src/engine_lfe.hpp:42–70`, `src/engine_v2.hpp:82–123`, `src/engine_hub.hpp:52–95`. Browser cannot launch binaries or load these native libraries. In-process LF and V2 site calls already preserve folding |
-| EF/TK adjoint above 800 | UNFINISHED | L, high. D:53–56,95–102,178–186,208 hard-codes a WASM cutoff. Dense arrays in `src/efadj/efold_adjoint.hpp:10–14` create real pressure. No demonstrated architectural cliff at 801. Measure peak bytes per worker and gate dynamically |
-| Multiple starting sequences, polish-only and arbitrary relay waves | UNFINISHED | S–M, low. `src/main.cpp:72–120,174–203` versus `src/wasm_api.cpp:254–262`. Expose list and mode. UI relays one winner once for ≥2 workers and ≥16 s |
-| Batch CSV/IDs, seed files, shards, resume and JSONL | UNFINISHED | M, low. P:1720–1761,1797–1818 and `src/main.cpp:151–180`. Browser File APIs and checkpoints suffice |
-| Browser budget and worker controls | UNFINISHED | S, medium. `web/app.js:1686–1690` caps UI at 300 s and eight workers. ABI clamps to 0.5–600 s. Budget memory across workers |
-| POSIX jobs and OpenMP mode | TECHNICAL | `src/main.cpp:91–94,270–284` uses OpenMP and fork. Current modules lack pthread build flags. Use independent workers, especially for global-state engines |
-| Redistribution of current EternaJS patch under the located grant | LEGAL | Upstream `EternaJS/LICENSE:3` clause 1 excludes “to distribute, transfer or sublicense”. Clause 2 at line 5 says “You agree to not distribute nor transfer this software to any other person.” Obtain a separate grant or replace the patch. This is an existing release issue |
+| Missing capability | Blocker | Regime | v1.4 Status | Evidence, effort and risk or workaround |
+|---|---|---|---|---|
+| V2 P97 | UNFINISHED | tier-2 | Done (`558cd2c`) | S, low. P:710, D:414–447. Wired on V2 lane 6 |
+| EF full D | UNFINISHED | tier-2 | Done (`558cd2c`) | S, medium. P:727, D:177–234,452–463. Wired on EF lanes 4,6 |
+| EF P99 | UNFINISHED | tier-2 | Done (`558cd2c` + v1.4) | S, medium. P:735. Wired on EF lane 5 (upgraded coupled CP in v1.4) |
+| LF A | UNFINISHED | tier-2 | Done (`558cd2c`) | S, medium. P:751, D:467–474. Wired on LF lane 3 |
+| LF D | UNFINISHED | tier-2 | Done (`558cd2c`) | S, medium. P:753. Wired on LF lane 3 |
+| LF C | UNFINISHED | tier-2 | Done (`558cd2c`) | S, medium. P:754. Wired on LF lane 2 |
+| LF p100b | UNFINISHED | tier-2 | Done (`558cd2c`) | S, medium. P:756. Wired on LF lanes 2,6 |
+| V B on lengths 121–399 | UNFINISHED | tier-1 | Done (`1380df8`) | S, low. P:457–465. V1 lane 6 widened to `L < 400` |
+| V P94 on lengths ≤120 (and <400) | UNFINISHED | tier-2 | Done (v1.4) | S, low. P:699. Wired on V1 lane 2 (`!has_lone`) and V1 lane 14 (all lengths) |
+| Broader low-GC starts | UNFINISHED | both | Done (v1.4) | S, medium. P:435,462 (T1), P:696–697,721–722 (T2). `lowgc_eligible` widened to `max_gc <= 40` & `< L/6` |
+| V clamp beyond 120 and locked subsolves (`has_lone` gate) | UNFINISHED | tier-2 | Done (v1.4) | M, medium. P:666,695. Added `Puzzle::has_lone` (`puzzle.hpp`) + `L <= 400` locked subsolves (`solver_motif_clamp.hpp`) |
+| V/V2 Boltzmann range and fallback | UNFINISHED | tier-2 | Partial→Done (v1.4) | M, medium. P:713. `solver_boltz_v2.hpp` now supports PF-off & aptamer-safe downgrade (`3/3` vs `0/3` v1.3); `L <= 800` cap remains |
+| Original A factor optimization | UNFINISHED | both | Open | L, high. P:458–465 (T1), P:736,751 (T2). `inv_ab` replaces CP-SAT with exact factor B&B |
+| K-best completion, inverse, PF and subfold callbacks across inverse and quota ports | UNFINISHED | both | Partial | L, high. P:457–465 (T1), P:635–756 (T2). `RNAinverse` wired in `inv_c`; full k-best DP callbacks remain native Python |
+| P94 CP optimization | UNFINISHED | tier-2 | Partial (v1.4) | M, high. P:699. Bounded block search + coupled CP rival-cut LNS in v1.4 |
+| P100a constraint search | UNFINISHED | tier-2 | Partial (v1.4) | M, high. P:691–692. Bounded block search + coupled CP rival-cut LNS in v1.4 |
+| P99 broad active set, slack and penalty objective | UNFINISHED | tier-2 | Done (v1.4) | L, high. P:633,644,667,681,709,735. Upgraded via `solver_coupled_cp.hpp` (indexed unit energies + slack/penalty objective) |
+| LNS joint rival cuts and adaptive enlargement | UNFINISHED | tier-2 + finishers | Done (v1.4) | L, high. P:630,647,664,682,1487–1509. `coupled_cp::solve_lns_rival_cuts` (12→56 units, rival cuts, quota/run propagation) |
+| Motif CEGAR whole unlocked set and optimized ΔΔG clamps | UNFINISHED | tier-2 | Done (v1.4) | L, high. P:676. Whole-unlocked activation for `L <= 55` + coupled ΔΔG clamps in `solver_cegar_lns.hpp` |
+| EF/LF joint score-table optimization | UNFINISHED | tier-2 + finishers | Done (v1.4) | L, high. P:728,739,752,1529–1544,1600–1614. `cegar_lns::solve_ef_cegar_sat` maximizes `capped_worst_margin - 120 * edits` |
+| LF bulge-layout stack DP | UNFINISHED | both | Done (v1.4) | M, medium. P:503 (T1), P:750–760 (T2). `solver_lfe_repair.hpp` |
+| LF subdomain prepolish | UNFINISHED | both | Done (v1.4) | M, medium. P:503 (T1), P:750–760 (T2). `solver_lfe_repair.hpp` |
+| LF explicit repair beam and surrogate-off schedule | UNFINISHED | both + finishers | Done (v1.4) | L, high. P:503 (T1), P:750–760 (T2), P:1565–1599. `solve_lfe_repair_beam` + `solve_lfe_surr_off` (`bp 3037→2734`) |
+| Switch P4 beyond four states | UNFINISHED | tier-2 + finishers | Done (v1.4) | M, medium. P:526–575,1663–1678. `solve_switch_polish_p4` lifted to arbitrary state counts |
+| P4 kick/SA tail and dedicated fallback seeds | UNFINISHED | tier-2 + finishers | Open | M, medium. `switch_polish_p4.py:730–784,821–846` |
+| R6 specialist repeat/branch coverage | UNFINISHED | both | Open | L, high. P:440–446 (T1), P:553–562 (T2). `docs/PORT_R6_CLAMP.md:86` |
+| Unmatched s1/s2/p1 and q2 jobs above | UNFINISHED | both | Open | S–L. External kit files not individually ported |
+| Unmatched r2–r7, v2 and named kit switch jobs above | UNFINISHED | both | Open | S–L. P:440–448 (T1), P:536–607 (T2) |
+| EF o1/o2 jobs | UNFINISHED | tier-1 | Open | S–L. P:489–493 |
+| Remaining TK pk agents | UNFINISHED | both | Open | S–L. P:498–499 (T1), P:746–747 (T2) |
+| Tier selection and time/seed policies | UNFINISHED | both | Partial (v1.4) | M, medium. P:429–795. 1–4 wave browser pool + ordered finishers in v1.4 |
+| Classified seed pools and ordered finishers | UNFINISHED | finishers | Done (v1.4) | M, medium. P:1439–1678. `src/seed_pool.hpp` (`feasible`/`infeasible`/`surrogate`/`switch` + ordered finisher chain) |
+| Donor-probe relay | UNFINISHED | tier-2 | Done (v1.4) | M, medium. P:1088–1100. `src/solver_donor_relay.hpp` wired on V1/V2 lanes 8–15 |
+| EF hybrid portfolio | UNFINISHED | tier-2 | Open | M, medium. P:730 (`ef_hybrid_runner.py`) |
+| NP-free quota and switch transformations | UNFINISHED | tier-2 | Open | M, medium. `nupack:65–138,339,808` |
+| NP inv A/C/D/E and p100b even with native NP | UNFINISHED | tier-2 | Open (NP) | L, high. P:778–787 |
+| NP engine, nested scoring and ligand ABI | TECHNICAL | both | Excluded | `src/engine_nupack.hpp:32–62` (native locally licensed only) |
+| NP PK process isolation | TECHNICAL | both | Excluded | No POSIX `fork()` in WASM |
+| External Judge, dynamic kit execution and overrides | TECHNICAL | infra | N/A | Browser runs fixed C++17 registry; native `--eval-only` / `verify_omni_audit.py` certifies offline |
+| Runner CLI, core monkeypatches and raw-loader plumbing | NOT-A-SOLVER | infra | N/A | Python adapter plumbing |
+| Native external EF/TK certification | TECHNICAL | infra | N/A | In-process `float64` Viterbi certifies in WASM |
+| Native executable LF and V2 site drivers, runtime engine overrides | TECHNICAL | infra | N/A | In-process LF and V2 site calls preserve folding |
+| EF/TK adjoint above 800 | UNFINISHED | infra | Done (v1.4) | L, high. Replaced hardcoded `L <= 800` with dynamic 240 MiB per-worker gate (`ef_adjoint_fits_wasm`, `L ≲ 1,070`) |
+| Multiple starting sequences, polish-only and arbitrary relay waves | UNFINISHED | infra | Done (v1.4) | S–M, low. `rnanvil_solve_v2_json` (`init_seqs[<=12]`, `polish_only`, `run_finishers`, `relay_waves 1–4`) |
+| Batch CSV/IDs, seed files, shards, resume and JSONL | UNFINISHED | infra | Open (CLI) | M, low. Browser solves one puzzle at a time; native CLI covers batch CSV/JSONL |
+| Browser budget and worker controls | UNFINISHED | infra | Done (v1.4) | S, medium. UI raised to 600 s, up to 16 workers, 1–4 waves, polish-only toggle |
+| POSIX jobs and OpenMP mode | TECHNICAL | infra | Done (native) | `Makefile` now auto-detects OpenMP / Apple clang; browser uses isolated Web Workers |
+| Redistribution of current EternaJS patch under the located grant | LEGAL | release | Done (`cbad5bb` + `583e63f`) | Documented rightsholder grant + ViennaRNA-derived patch provenance; notices shipped in hosted & standalone builds |
 
 **What CP-SAT parity would mean.** The C++ searches retain real constraints, rival tests and exact evaluation of candidates. `cegar_lns:315–324,508,561–597,714–752` defaults to six retained candidates and 40,000 nodes, uses mode-dependent unit caps, limits edits and varies margins. `motif_clamp:295–303,496–502,598–605` also prunes and budgets enumeration. Neither exposes the same general joint models or proof statuses. A candidate requiring simultaneous changes beyond the edit cap cannot be proposed in that pass. This does not prove the puzzle is unsolvable by later moves. Python also times out and may accept merely feasible models. No evidence supports a universal 100-variable boundary or a solve-rate ordering. The four-file premise misses motif CEGAR and P94/P100a. A larger bounded C++ model or separately evaluated solver integration is engineering work.
 

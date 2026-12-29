@@ -92,14 +92,14 @@ async function ensure(which, glue, wasmBytes) {
     if (modV2) return modV2;
     if (!initV2) {
       const factory = new Function(glue + "\\nreturn createRNAnvilV2Module;")();
-      initV2 = factory({ instantiateWasm: makeInstantiate(wasmBytes) }).then((m) => (modV2 = m));
+      initV2 = factory({ instantiateWasm: makeInstantiate(wasmBytes) }).then((m) => (modV2 = m)).catch((e) => { initV2 = null; throw e; });
     }
     return initV2;
   }
   if (modV1) return modV1;
   if (!initV1) {
     const factory = new Function(glue + "\\nreturn createRNAnvilModule;")();
-    initV1 = factory({ instantiateWasm: makeInstantiate(wasmBytes) }).then((m) => (modV1 = m));
+    initV1 = factory({ instantiateWasm: makeInstantiate(wasmBytes) }).then((m) => (modV1 = m)).catch((e) => { initV1 = null; throw e; });
   }
   return initV1;
 }
@@ -130,12 +130,20 @@ self.onmessage = async function (ev) {
       self.postMessage({ type: "status", text: p.folder === "Vienna2" ? "Loading Vienna2 WASM module..." : "Initializing solver..." });
       const m = await ensure(p.folder === "Vienna2" ? "v2" : "v1");
       self.postMessage({ type: "status", text: "Solving..." });
-      const res = callJson(
-        m,
-        "rnanvil_solve_json",
-        ["string", "number", "number", "string"],
-        [JSON.stringify(p), Number(msg.seconds || 15), Number(msg.seed || 0), String(msg.initSeq || "")]
-      );
+      const rawInit = Array.isArray(msg.init_seqs) ? msg.init_seqs : (msg.initSeq ? [msg.initSeq] : []);
+      const init = rawInit.map(String).filter(Boolean).slice(0, 12);
+      const opts = {
+        seconds: Number(msg.seconds || 15), seed: Number(msg.seed || 0),
+        worker_id: Number(msg.worker_id || 0), init_seqs: init,
+        polish_only: !!msg.polish_only, run_finishers: msg.run_finishers !== false,
+        relay_waves: Number(msg.relay_waves || 1),
+      };
+      if (msg.pool && typeof msg.pool === "object") opts.pool = msg.pool;
+      const json = JSON.stringify(p);
+      const res = m._rnanvil_solve_v2_json
+        ? callJson(m, "rnanvil_solve_v2_json", ["string", "string"], [json, JSON.stringify(opts)])
+        : callJson(m, m._rnanvil_solve_seeded_json ? "rnanvil_solve_seeded_json" : "rnanvil_solve_json",
+            ["string", "number", "number", "string"], [json, opts.seconds, opts.seed, init[0] || ""]);
       self.postMessage({ type: "solve_result", result: res });
       return;
     }
@@ -207,10 +215,21 @@ self.onmessage = async function (ev) {
             const p = msg.puzzle || {};
             this._emit({ type: "status", text: p.folder === "Vienna2" ? "Loading Vienna2 (main-thread fallback)..." : "Solving (main-thread fallback)..." });
             const m = await this._ensure(p.folder === "Vienna2" ? "v2" : "v1");
+            const rawInit = Array.isArray(msg.init_seqs) ? msg.init_seqs : (msg.initSeq ? [msg.initSeq] : []);
+            const init = rawInit.map(String).filter(Boolean).slice(0, 12);
+            const opts = {
+              seconds: Number(msg.seconds || 15), seed: Number(msg.seed || 0),
+              worker_id: Number(msg.worker_id || 0), init_seqs: init,
+              polish_only: !!msg.polish_only, run_finishers: msg.run_finishers !== false,
+              relay_waves: Number(msg.relay_waves || 1),
+            };
+            if (msg.pool && typeof msg.pool === "object") opts.pool = msg.pool;
+            const json = JSON.stringify(p);
             const r = JSON.parse(
-              m.ccall("rnanvil_solve_json", "string", ["string", "number", "number", "string"], [
-                JSON.stringify(p), Number(msg.seconds || 15), Number(msg.seed || 0), String(msg.initSeq || ""),
-              ]) || "{}"
+              (m._rnanvil_solve_v2_json
+                ? m.ccall("rnanvil_solve_v2_json", "string", ["string", "string"], [json, JSON.stringify(opts)])
+                : m.ccall(m._rnanvil_solve_seeded_json ? "rnanvil_solve_seeded_json" : "rnanvil_solve_json",
+                    "string", ["string", "number", "number", "string"], [json, opts.seconds, opts.seed, init[0] || ""])) || "{}"
             );
             this._emit({ type: "solve_result", result: r });
           }

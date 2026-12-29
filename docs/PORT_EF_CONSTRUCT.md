@@ -109,7 +109,7 @@ For each solved row in each output, the independent check ran the following comm
 The header passed both Emscripten syntax checks with zero errors.
 
 ```bash
-EM=/home/rhiju/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
+EM=$HOME/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
 for flags in '-DRNANVIL_WASM_V1 -DRNANVIL_WASM_LFE' '-DRNANVIL_WASM_V2'; do
 echo '#include "solver_ef_construct.hpp"' | "$EM" -x c++ -std=c++17 -Isrc -Isrc/efadj $flags -fsyntax-only - && echo "$flags OK"
 done

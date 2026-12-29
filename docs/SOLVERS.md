@@ -51,20 +51,21 @@ endgame specialists** (selected by `seed + worker_id`, inheriting Phase 1/2's in
 worker gives real budget to distinct heavy-hitters instead of tiny equal slices). An exact solve
 stops all lanes immediately.
 
-| Puzzle | Primary Lanes (`seed + worker_id`) | v1.3 Endgame Lanes (final 15%–25% when budget ≥ 4 s) |
+| Puzzle | Primary Lanes (`seed + worker_id`) | v1.4 Endgame Lanes (final 15%–25% when budget ≥ 4 s) |
 |---|---|---|
 | `NuPACK`, any shape | `solve_nupack` (whole budget) *(native only; WASM reports `unsupported_engine`)* | — |
-| `EternaFoldThreshknot` **with a pseudoknot** | Worker 0: `solve_tk` (10%, 0.8 s) → `ef_adjoint`; Lanes 1–2: `ef_adjoint`; Lane 3 & `L > 800` WASM: `pk_orient` → `solve_tk` | — |
-| `LinearFoldE` | Even lanes: `solve_lfe_omni` (`ef_surr` + `lfe_polish`); Odd lanes: `solve_ef_construct` (`O(L)` exact-param stem DP) | Even: `ef_construct` → `ef_fast_polish`; Odd: `ef_fast_polish` → `motif_cegar` |
-| `Vienna` / `Vienna2` **switch** (≥ 2 states) | Phase 1 `solve_mfe_worker` → Phase 2 alternates `sw_omni` (lanes 0/1/3), `sw_r6` (lane 2), and `fragment_switch` (`r2_lowlyworm` on non-zero lane 0 / Wave 2) | `switch_polish` (final 15% when budget ≥ 6 s) |
-| `EternaFold` single-state | 4 lanes: `MFE→single_omni` (lane 0), `ef_construct` (lane 1 & `L > 800`), `ef_adjoint` (lane 2, `L ≤ 800`), `MFE→solver_e_linkage` (lane 3) | 4 lanes: `ef_fast`→`ef_construct`, `ef_fast`→`motif_cegar`, `ef_sa`/`au_lowgc`→`solver_a`/`solver_e`, `solver_c`→`p100b` |
-| `Vienna` single-state | `MFE→single_omni` (+ `au_lowgc` boost on `GC ≤ 1` lane 6), and cold/warm `hairpin_grow` (`L < 220`) / `cut_splice` (`L ≥ 220`) on lane 4 | 8 lanes across Wave 1 + Wave 2 relay covering `p100b`, `p99`, `hairpin_grow`, `cut_splice`, `p97`, `motif_clamp`, `p100a`, `p94`, `solver_f`, `solver_a`–`e` (incl. `RNAinverse`), `boltz_v1`, `au_lowgc`, `motif_cegar` |
-| `Vienna2` single-state | `MFE→single_omni` (+ `au_lowgc` boost on `GC ≤ 1` lane 6), and cold/warm `hairpin_grow` (`L < 220`) / `cut_splice` (`L ≥ 220`) on lane 4 | 8 lanes covering `p100b`, `motif_cegar`, `hairpin_grow`, `cut_splice`, `boltz_v2`, `solver_a`–`e` (incl. Vienna 2.4.9 `RNAinverse`), `p99`, `p100a`, `p94`, `motif_clamp`, `solver_f`, `au_lowgc` |
+| `EternaFoldThreshknot` **with a pseudoknot** | Worker 0: `solve_tk` (10%, 0.8 s) → `ef_adjoint`; Lanes 1–2: `ef_adjoint`; Lane 3 & above WASM adjoint memory cap (`L ≳ 1,070`): `pk_orient` → `solve_tk` | — |
+| `LinearFoldE` | 4 lanes: `solve_lfe_omni` (`ef_surr` + `lfe_polish`), `solve_ef_construct`, `lfe_repair_beam` (bulge-layout stack DP + subdomain prepolish + repair beam), `lfe_surr_off` | 8 lanes covering `ef_construct`, `ef_fast_polish`, `motif_cegar`, `solver_a/c/d`, `p100b`, `lfe_repair_beam`, `lfe_surr_off`, `ef_cegar_sat`, and `lns_rival_cuts` |
+| `Vienna` / `Vienna2` **switch** (≥ 2 states) | Phase 1 `solve_mfe_worker` → Phase 2 alternates `sw_omni` (lanes 0/1/3), `sw_r6` (lane 2), and `fragment_switch` (`r2_lowlyworm` on non-zero lane 0 / Wave 2) | `switch_polish_p4` (arbitrary `≥ 2` states, final 15% when budget ≥ 6 s) |
+| `EternaFold` single-state | 4 lanes: `MFE→single_omni` (lane 0), `ef_construct` (lane 1 & above adjoint cap), `ef_adjoint` (lane 2, within 240 MiB WASM cap), `MFE→solver_e_linkage` (lane 3) | 8 lanes covering `ef_fast`, `ef_construct`, `motif_cegar`, `ef_sa`, `au_lowgc` (`max_gc ≤ 40`), `solver_a/c/d/e`, `p99_cegar`, `p100b`, and `ef_cegar_sat` |
+| `Vienna` single-state | `MFE→single_omni` (+ broader `au_lowgc` boost on `max_gc ≤ 40` lane 6), and cold/warm `hairpin_grow` (`L < 220`) / `cut_splice` (`L ≥ 220`) on lane 4 | 16 lanes across multi-wave relay covering `p100b`, `p99_cegar`, `lns_rival_cuts`, `donor_relay`, `hairpin_grow`, `cut_splice`, `p97`, `motif_clamp` (`L ≤ 400`), `p100a`, `p94`, `solver_f`, `solver_a`–`e` (incl. `RNAinverse`), `boltz_v1`, `au_lowgc`, `motif_cegar` |
+| `Vienna2` single-state | `MFE→single_omni` (+ broader `au_lowgc` boost on `max_gc ≤ 40` lane 6), and cold/warm `hairpin_grow` (`L < 220`) / `cut_splice` (`L ≥ 220`) on lane 4 | 16 lanes covering `p100b`, `motif_cegar`, `lns_rival_cuts`, `donor_relay`, `hairpin_grow`, `cut_splice`, `boltz_v2` (incl. PF-off & aptamer-safe downgrade), `solver_a`–`e` (incl. Vienna 2.4.9 `RNAinverse`), `p97`, `p99_cegar`, `p100a`, `p94`, `motif_clamp` (`L ≤ 400`), `solver_f`, `au_lowgc` |
 | non-PK `EternaFoldThreshknot` | `solve_mfe_worker` (40%, capped 12 s) → `single_omni::solve_single_omni` | — |
 
-In multi-worker browser runs (`2–8` workers, budget ≥ 16 s), `web/app.js` runs a **two-wave cross-worker elite relay** (`--relay W` provides the same multi-wave relay in the native CLI): Wave 1 spends 60% of the budget across lanes `seed..seed+W-1`, and if unsolved, relays the global best sequence into Wave 2 across shifted lanes `seed+W..seed+2W-1`.
+In multi-worker browser runs (`1–16` workers, budget up to `600 s`), `web/app.js` runs **multi-wave (`1–4` waves) classified seed-pool relay** (`seed_pool.hpp` + `rnanvil_solve_v2_json`) maintaining separate `feasible`, `infeasible`, `surrogate`, and `switch` pools across waves and finishing the final wave with an **ordered finisher chain** (`u1` → `lns_rival_cuts` → `p99_cegar` → `p100b`/`solver_f` on Vienna/Vienna2; `lfe_repair_beam` → `ef_cegar_sat` on LinearFoldE; `switch_polish_p4` on switches).
 
 See the porting & benchmark reports:
+[V1_4_SUMMARY.md](V1_4_SUMMARY.md), [PORT_LFE_REPAIR.md](PORT_LFE_REPAIR.md), [PORT_COUPLED_CP.md](PORT_COUPLED_CP.md), [PORT_SPECIALISTS_V14.md](PORT_SPECIALISTS_V14.md), [PORT_WASM_POOLS_V14.md](PORT_WASM_POOLS_V14.md),
 [V1_3_SUMMARY.md](V1_3_SUMMARY.md), [V1_2_SUMMARY.md](V1_2_SUMMARY.md), [V1_1_SUMMARY.md](V1_1_SUMMARY.md),
 [PORT_INV_AB.md](PORT_INV_AB.md), [PORT_INV_C.md](PORT_INV_C.md), [PORT_P94_100A_AU.md](PORT_P94_100A_AU.md), [PORT_LONG_PK.md](PORT_LONG_PK.md),
 [PORT_HAIRPIN_GROW.md](PORT_HAIRPIN_GROW.md), [PORT_INV_DE.md](PORT_INV_DE.md), [PORT_EF_CONSTRUCT.md](PORT_EF_CONSTRUCT.md), [PORT_R6_CLAMP.md](PORT_R6_CLAMP.md),
@@ -79,7 +80,8 @@ Two details that matter in practice:
   into phase 2 as a warm start, and the better of the two (lower `bp`, then lower `gap`) is
   what gets reported.
 - In the `RNANVIL_WASM_V2` build (the lazy-loaded Vienna2 module) the adjoint solver is
-  compiled out, and in WASM generally the adjoint solver is skipped above L = 800.
+  compiled out, and in WASM generally the adjoint solver uses a dynamic 240 MiB per-worker
+  memory gate (`L ≲ 1,070`, replacing the earlier hardcoded `L ≤ 800` cutoff).
 
 ---
 

@@ -59,7 +59,7 @@ struct EngineHub {
 #endif
 
     void init_default() {
-        std::string home = env_or("HOME", "/home/rhiju");
+        std::string home = env_or("HOME", ".");
         std::string eng_dir = env_or("RNANVIL_ENGINES_DIR", "");
         std::vector<std::string> prefixes;
         if (!eng_dir.empty()) prefixes.push_back(eng_dir);

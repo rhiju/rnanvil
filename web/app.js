@@ -33,7 +33,7 @@
       $("mStage").textContent = stageShown;
     }, wait);
   }
-  const ASSET_VER = "2.4.0-v1.3-omni";
+  const ASSET_VER = "2.5.0-ui1";
 
   function createRNAnvilWorker() {
     if (window.__RNANVIL_STANDALONE__ && typeof window.__RNANVIL_STANDALONE__.createWorker === "function") {
@@ -275,10 +275,11 @@
     extraStates.forEach((st, idx) => {
       const div = document.createElement("div");
       div.className = "state-card";
-      const siteStr = Array.isArray(st.site) ? st.site.join(",") : String(st.site || "");
+      // Stored/JSON site indices are 0-based; display 1-based (Eterna convention).
+      const siteStr = (Array.isArray(st.site) ? st.site : []).map((x) => x + 1).join(",");
       div.innerHTML = `
         <div class="state-card-head">
-          <span>State ${idx}</span>
+          <span>State ${idx + 1}</span>
           <button type="button" class="btn btn-ghost btn-sm" data-rm="${idx}">Remove</button>
         </div>
         <div class="row-3">
@@ -290,8 +291,8 @@
             </select>
           </div>
           <div class="field">
-            <label>Site (0-based idx)</label>
-            <input type="text" class="mono" data-field="site" data-idx="${idx}" value="${siteStr}" placeholder="e.g. 5,6,7,20,21,22" />
+            <label>Site (nt positions, 1-based)</label>
+            <input type="text" class="mono" data-field="site" data-idx="${idx}" value="${siteStr}" placeholder="e.g. 6,7,8,21,22,23" />
           </div>
           <div class="field">
             <label>Concentration</label>
@@ -316,7 +317,8 @@
         const i = Number(el.dataset.idx);
         const f = el.dataset.field;
         if (f === "site") {
-          extraStates[i].site = el.value.split(/[\s,]+/).filter(Boolean).map(Number).filter((x) => !Number.isNaN(x));
+          // Display input is 1-based (Eterna convention); stored/JSON wire form is 0-based (reject <= 0).
+          extraStates[i].site = el.value.split(/[\s,]+/).filter(Boolean).map(Number).filter((x) => !Number.isNaN(x)).map((x) => x - 1).filter((x) => x >= 0);
         } else if (f === "concentration") {
           extraStates[i].concentration = Number(el.value || 10000);
         } else {
@@ -498,7 +500,7 @@
     let html = "";
     targets.forEach((tgt, si) => {
       const pr = preds[si] || "";
-      if (targets.length > 1) html += `<div style="color:#ffd166;margin:6px 0 4px;font-weight:700">State ${si}</div>`;
+      if (targets.length > 1) html += `<div style="color:#ffd166;margin:6px 0 4px;font-weight:700">State ${si + 1}</div>`;
       for (let off = 0; off < tgt.length; off += W) {
         const tChunk = tgt.slice(off, off + W);
         const pChunk = pr.slice(off, off + W);
@@ -567,7 +569,7 @@
         const bp = res.state_bps ? res.state_bps[idx] : "—";
         const et = res.e_targets ? Number(res.e_targets[idx]).toFixed(2) : "—";
         const ep = res.e_preds ? Number(res.e_preds[idx]).toFixed(2) : "—";
-        tr.innerHTML = `<td>${idx}</td><td>${stype}</td><td>${bp}</td><td>${et}</td><td>${ep}</td>`;
+        tr.innerHTML = `<td>${idx + 1}</td><td>${stype}</td><td>${bp}</td><td>${et}</td><td>${ep}</td>`;
         tb.appendChild(tr);
       });
       renderAlignment(targets, preds);
@@ -1062,12 +1064,12 @@
     const primary = ($("targetStruct").value || "").replace(/\s+/g, "");
     if (extraStates.length) {
       return extraStates.map((s, i) => ({
-        label: "State " + i + (s.type === "aptamer" ? " ⬡" : ""),
+        label: "State " + (i + 1) + (s.type === "aptamer" ? " ⬡" : ""),
         ss: (s.secstruct || (i === 0 ? primary : "")).replace(/\s+/g, ""),
         site: new Set(s.type === "aptamer" && Array.isArray(s.site) ? s.site : []),
       }));
     }
-    return [{ label: "State 0", ss: primary, site: new Set() }];
+    return [{ label: "State 1", ss: primary, site: new Set() }];
   }
 
   function refreshDraw(reset, fast) {
@@ -1495,8 +1497,10 @@
     if (winningWi !== 0) {
       spawnWorker();
     }
+    const pool = poolState.pool.groups;
     poolState = null;
     const out = Object.assign({}, res, {
+      pool,
       evals: totalEvals,
       // res.elapsed_s is the winning worker's own clock; after a relay wave that
       // starts at the handoff, not at the start of the run. Report wall time.
@@ -1505,28 +1509,58 @@
     renderResult(out, true);
   }
 
-  function launchRelayWave(gen, puzzle, seedBase, nWorkers, remSeconds, relaySeq) {
-    if (gen !== runGen || !running || !poolState) return;
-    poolState.wave = 2;
-    poolState.done = 0;
-    poolState.waveBaseEvals = poolState.evals.reduce((a, b) => a + Number(b || 0), 0);
-    poolState.evals = new Array(nWorkers).fill(0);
-    poolState.latestStage = "relay";
-    for (let wi = 0; wi < nWorkers; wi++) {
-      const ws = poolState.workers[wi];
-      ws.seed = seedBase + wi;
-      ws.stage = "relay";
-      ws.done = false;
-      ws.solved = false;
-      ws.evals = 0;
+  class ClassifiedSeedPool {
+    constructor() {
+      this.groups = { feasible: [], infeasible: [], surrogate: [], switch: [] };
     }
+
+    merge(res) {
+      const key = res.reasons?.length ? "infeasible" : "feasible";
+      const incoming = res.pool || { [key]: [res] };
+      for (const [name, group] of Object.entries(this.groups)) {
+        group.push(...(incoming[name] || []).filter(x => x.sequence));
+        group.sort((a, b) => a.bp - b.bp ||
+          (name === "infeasible" && a.n_reasons - b.n_reasons) ||
+          a.gap - b.gap ||
+          (name === "switch" && a.worst_state_gap - b.worst_state_gap) ||
+          a.sequence.localeCompare(b.sequence));
+        this.groups[name] = group.filter((x, i) =>
+          group.findIndex(y => y.sequence === x.sequence) === i).slice(0, 8);
+      }
+    }
+
+    portfolio(offset, best) {
+      const seeds = new Set(best ? [best] : []);
+      for (let i = 0; i < 8; ++i) {
+        for (const group of Object.values(this.groups)) {
+          if (i < group.length) seeds.add(group[(offset + i) % group.length].sequence);
+        }
+      }
+      return [...seeds].slice(0, 12);
+    }
+  }
+
+  function launchWave(gen, puzzle, remaining) {
+    const state = poolState;
+    const { nWorkers, waves } = state;
+    state.wave++;
+    state.done = 0;
+    state.waveBaseEvals += state.evals.reduce((a, b) => a + b, 0);
+    state.evals.fill(0);
+    state.latestStage = state.wave === 1 ? "starting" : "relay";
+    const seconds = remaining / (waves - state.wave + 1);
+    [worker, ...extraWorkers].forEach((w, wi) => {
+      const seed = state.baseSeed + (state.wave - 1) * nWorkers + wi;
+      const init = state.pool.portfolio(wi, state.bestRes?.sequence || state.initSeq);
+      Object.assign(state.workers[wi], {
+        seed, stage: state.latestStage, done: false, solved: false, evals: 0, bp: null, gap: null,
+      });
+      attachPoolHandlers(w, wi, gen, puzzle);
+      w.postMessage({ type: "solve", puzzle, seconds, seed, worker_id: wi,
+        initSeq: init[0] || "", init_seqs: init, polish_only: state.polish,
+        run_finishers: state.wave === waves });
+    });
     updatePoolHud();
-    const allWorkers = [worker, ...extraWorkers];
-    for (let wi = 0; wi < allWorkers.length && wi < nWorkers; wi++) {
-      const w = allWorkers[wi];
-      attachPoolHandlers(w, wi, gen, puzzle, remSeconds, seedBase + wi, relaySeq);
-      w.postMessage({ type: "solve", puzzle, seconds: remSeconds, seed: seedBase + wi, initSeq: relaySeq });
-    }
   }
 
   function updatePoolHud() {
@@ -1551,7 +1585,7 @@
       $("mBp").textContent = String(poolState.best.bp);
       $("mGap").textContent = Number(poolState.best.gap || 0).toFixed(2);
       const liveStg = poolState.latestStage || poolState.best.stage || "search";
-      const waveTag = poolState.wave === 2 ? " relay" : "";
+      const waveTag = ` wave ${poolState.wave}/${poolState.waves}`;
       setStage(`${liveStg} (${poolState.nWorkers}w${waveTag})`);
       if (poolState.best.best_seq) {
         $("outputSeq").value = poolState.best.best_seq;
@@ -1564,7 +1598,7 @@
     renderWorkerStrip(poolState.workers, bestWi);
   }
 
-  function attachPoolHandlers(w, wi, gen, puzzle, seconds, seed, initSeq) {
+  function attachPoolHandlers(w, wi, gen, puzzle) {
     w.onmessage = (ev) => {
       if (gen !== runGen || !running || !poolState) return;
       const msg = ev.data || {};
@@ -1574,7 +1608,6 @@
         }
         poolState.workers[wi].stage = "init";
         updatePoolHud();
-        w.postMessage({ type: "solve", puzzle, seconds, seed, initSeq });
         return;
       }
       if (msg.type === "status") {
@@ -1611,19 +1644,23 @@
         poolState.done += 1;
         let totalEvals = Number(poolState.waveBaseEvals || 0);
         for (const v of poolState.evals) totalEvals += v;
+        poolState.pool.merge(res);
         if (res.solved) {
           finishParallelRun(gen, res, wi, totalEvals);
           return;
         }
-        if (!poolState.bestRes || res.bp < poolState.bestRes.bp || (res.bp === poolState.bestRes.bp && Number(res.gap || 0) < Number(poolState.bestRes.gap || 0))) {
+        const prior = poolState.bestRes;
+        if (!prior || (res.sequence && (!prior.sequence || res.bp < prior.bp ||
+            (res.bp === prior.bp && (res.gap < prior.gap ||
+             (res.gap === prior.gap && res.sequence < prior.sequence)))))) {
           poolState.bestRes = res;
         }
         if (poolState.done >= poolState.nWorkers) {
           const elapsedS = (performance.now() - solveStart) / 1000;
           const remS = solveBudget - elapsedS;
-          const relaySeq = (poolState.bestRes && poolState.bestRes.sequence) || (poolState.best && poolState.best.best_seq) || "";
-          if (poolState.relayEnabled && poolState.wave === 1 && remS >= 4.0 && relaySeq.length === (puzzle.structure || "").length) {
-            launchRelayWave(gen, puzzle, poolState.baseSeed + poolState.nWorkers, poolState.nWorkers, remS, relaySeq);
+          if (poolState.wave < poolState.waves && remS >= 0.5 && !poolState.failed) {
+            if (remS < 0.5 * (poolState.waves - poolState.wave)) poolState.waves = poolState.wave + 1;
+            launchWave(gen, puzzle, remS);
           } else {
             finishParallelRun(gen, poolState.bestRes, 0, totalEvals);
           }
@@ -1633,11 +1670,12 @@
         return;
       }
       if (msg.type === "error") {
+        poolState.failed = true;
         poolState.workers[wi].stage = "err";
         poolState.workers[wi].done = true;
         poolState.done += 1;
         if (poolState.done >= poolState.nWorkers) {
-          let totalEvals = 0;
+          let totalEvals = poolState.waveBaseEvals;
           for (const v of poolState.evals) totalEvals += v;
           if (poolState.bestRes) {
             finishParallelRun(gen, poolState.bestRes, 0, totalEvals);
@@ -1655,23 +1693,7 @@
         }
       }
     };
-    w.onerror = (err) => {
-      if (gen !== runGen || !running || !poolState) return;
-      poolState.workers[wi].stage = "err";
-      poolState.workers[wi].done = true;
-      poolState.done += 1;
-      if (poolState.done >= poolState.nWorkers) {
-        running = false;
-        stopTick();
-        setButtonsRunning(false);
-        stopExtraWorkers();
-        poolState = null;
-        setStatusPill("Worker Error", "status-err");
-        showReasons([err.message || "Unexpected Web Worker error"]);
-      } else {
-        updatePoolHud();
-      }
-    };
+    w.onerror = (err) => w.onmessage({ data: { type: "error", error: err.message } });
   }
 
   if ($("btnNextSeed")) {
@@ -1684,10 +1706,10 @@
   $("btnSolve").onclick = () => {
     try {
       const puzzle = buildPuzzlePayload();
-      solveBudget = Math.max(1, Math.min(300, Number($("secondsInput").value || 20)));
+      solveBudget = Math.max(1, Math.min(600, Number($("secondsInput").value || 20)));
       const seed = Number($("seedInput").value || 0);
       const initSeq = ($("initSeqInput").value || "").replace(/\s+/g, "").toUpperCase();
-      const nWorkers = Math.max(1, Math.min(8, Number($("workersSelect").value || 1)));
+      const nWorkers = Math.max(1, Math.min(hw, Number($("workersSelect").value || 1)));
       stopExtraWorkers();
       runGen += 1;
       const gen = runGen;
@@ -1706,27 +1728,16 @@
       const workersMeta = Array.from({ length: nWorkers }, (_, wi) => ({
         seed: seed + wi, stage: "starting", bp: null, gap: null, evals: 0, done: false, solved: false,
       }));
-      const relayEnabled = nWorkers > 1 && solveBudget >= 16;
-      const wave1Budget = relayEnabled ? Math.max(6, Math.round(solveBudget * 0.60)) : solveBudget;
+      const auto = solveBudget < 16 ? 1 : solveBudget <= 60 ? 2 : solveBudget <= 180 ? 3 : 4;
+      const waves = Math.min(Math.floor(solveBudget * 2), Number($("wavesSelect").value) || auto);
       poolState = {
         nWorkers, done: 0, evals: new Array(nWorkers).fill(0), waveBaseEvals: 0,
-        wave: 1, relayEnabled, baseSeed: seed,
+        wave: 0, waves, baseSeed: seed, initSeq, polish: !!initSeq && $("polishOnly").checked,
+        pool: new ClassifiedSeedPool(),
         best: null, bestRes: null, latestStage: "", workers: workersMeta,
       };
-      renderWorkerStrip(workersMeta, -1);
-      if (nWorkers === 1) {
-        worker.onmessage = handleWorkerMessage;
-        worker.postMessage({ type: "solve", puzzle, seconds: solveBudget, seed, initSeq });
-      } else {
-        attachPoolHandlers(worker, 0, gen, puzzle, wave1Budget, seed, initSeq);
-        worker.postMessage({ type: "solve", puzzle, seconds: wave1Budget, seed, initSeq });
-        for (let wi = 1; wi < nWorkers; wi++) {
-          const w = createRNAnvilWorker();
-          extraWorkers.push(w);
-          attachPoolHandlers(w, wi, gen, puzzle, wave1Budget, seed + wi, initSeq);
-          w.postMessage({ type: "init" });
-        }
-      }
+      for (let wi = 1; wi < nWorkers; wi++) extraWorkers.push(createRNAnvilWorker());
+      launchWave(gen, puzzle, solveBudget);
     } catch (err) {
       setStatusPill("Invalid", "status-err");
       showReasons([err.message || String(err)]);
@@ -1791,10 +1802,16 @@
     URL.revokeObjectURL(a.href);
   };
 
-  const hw = Number(navigator.hardwareConcurrency || 4);
-  if ($("workersSelect")) {
-    $("workersSelect").value = hw >= 4 ? "4" : (hw >= 2 ? "2" : "1");
+  const hw = Math.min(16, navigator.hardwareConcurrency || 8);
+  for (let i = 1; i <= hw; i++) $("workersSelect").add(new Option(i, i));
+  $("workersSelect").value = hw >= 4 ? "4" : (hw >= 2 ? "2" : "1");
+  function syncPolish() {
+    const box = $("polishOnly");
+    box.disabled = !$("initSeqInput").value.trim();
+    if (box.disabled) box.checked = false;
   }
+  $("initSeqInput").addEventListener("input", syncPolish);
+  syncPolish();
   if (presets.length) {
     loadPuzzleObject(presets[0]);
     presetSel.value = "0";   // the boot puzzle is preset 0; say so in the dropdown

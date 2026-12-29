@@ -561,7 +561,7 @@ th { font-family: var(--sans); font-size: 11px; color: var(--muted); text-transf
 .ab-group {
   display: flex;
   align-items: flex-end;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
@@ -625,3 +625,13 @@ th { font-family: var(--sans); font-size: 11px; color: var(--muted); text-transf
   font-size: 0.72rem; line-height: 1.35; padding: 0.6rem 0.8rem; margin-top: 0.5rem;
   border: 1px solid currentColor; border-radius: 4px; opacity: 0.85;
 }
+
+.ab-field #wavesSelect { width: 72px; }
+.field .polish-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.polish-option input { width: auto; margin: 0; }
+.polish-option:has(:disabled) { color: var(--muted); }

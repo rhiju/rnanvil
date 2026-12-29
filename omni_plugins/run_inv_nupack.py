@@ -96,7 +96,7 @@ def install_nupack_backend(inv_work: str) -> None:
     if solvers_dir not in sys.path:
         sys.path.insert(0, solvers_dir)
 
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     ghome = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
     eng_dir = os.environ.get("RNANVIL_ENGINES_DIR", _first_existing(
         f"{ghome}/rhiju/rnanvil/engines", f"{home}/src/eterna_engines",

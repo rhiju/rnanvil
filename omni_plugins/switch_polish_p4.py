@@ -42,7 +42,7 @@ def _first_existing(*candidates: str) -> str:
 
 
 def _setup_env() -> dict[str, str]:
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     ghome = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
     base_root = str(HERE.parents[1]) if len(HERE.parents) >= 2 and HERE.parents[0].name == "upgrades" else str(HERE.parent)
     rn_root = _first_existing(base_root, f"{ghome}/rhiju/rnanvil", f"{home}/src/eterna_hard_setup/rnanvil")
@@ -206,7 +206,7 @@ def _subopt_rivals_v12(folder: str, seq: str, eng_bin: str, n_cap: int = 16) -> 
     """Use RNAsubopt (if available) to gather tight near-MFE rival structures for tighter cuts."""
     if folder not in ("Vienna", "Vienna2"):
         return []
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     cand_bins = [eng_bin] if eng_bin else []
     if folder == "Vienna":
         cand_bins += [f"{home}/src/autokit_switch/third_party/ViennaRNA-1.8.5/Progs/RNAsubopt"]

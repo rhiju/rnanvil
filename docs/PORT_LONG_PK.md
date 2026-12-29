@@ -242,7 +242,7 @@ for name, expected in [('base',34), ('wbase',12), ('new',34), ('wnew',12)]:
 print(count, 'verified')
 PY
 
-em=/home/rhiju/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
+em=$HOME/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
 echo '#include "solver_long_splice.hpp"' > "$dir/check.cpp"
 "$em" -std=c++17 -Isrc -Isrc/efadj -DRNANVIL_WASM_V1 -DRNANVIL_WASM_LFE \
     -fsyntax-only "$dir/check.cpp"

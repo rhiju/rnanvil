@@ -9,7 +9,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Dict, List
 
-HERE = Path("/home/rhiju/src/eterna_hard_setup/rnanvil")
+HERE = Path(__file__).resolve().parent
 RES = HERE / "omni_28k_results"
 P1_DIR = RES / "pass1"
 P2_DIR = RES / "pass2"

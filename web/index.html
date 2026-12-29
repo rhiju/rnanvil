@@ -6,7 +6,7 @@
   <title>RNAnvil — Zero-Token RNA Inverse Folding (WebAssembly)</title>
   <meta name="description" content="Run RNAnvil directly in your browser via WebAssembly: ViennaRNA 1.8.5 (with Eterna aptamer switch patch), ViennaRNA 2.4.9, EternaFold, EternaFoldThreshknot, and LinearFoldE." />
   <link rel="icon" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIzMiIgaGVpZ2h0PSIzMiIgdmlld0JveD0iMCAwIDMyIDMyIj48cmVjdCB3aWR0aD0iMzIiIGhlaWdodD0iMzIiIHJ4PSI3IiBmaWxsPSIjOGMxNTE1Ii8+PHBhdGggZD0iTTIuNSAxMi42YzIuNi0yIDUtMi42IDcuOS0yLjZIMjYuNXY0LjNoLTcuMnY0LjRoNC45VjIzSDcuOHYtNC4zaDQuOXYtNC40SDYuNGMtMS42IDAtMy0uNS0zLjktMS43eiIgZmlsbD0iI2ZmZiIvPjwvc3ZnPg==" />
-  <link rel="stylesheet" href="style.css?v=2.1.1-ui9" />
+  <link rel="stylesheet" href="style.css?v=2.5.0-ui2" />
 </head>
 <body>
   <header class="hero">
@@ -38,15 +38,16 @@
         <button type="button" class="btn btn-danger hidden" id="btnStop">Stop</button>
         <span class="ab-spacer"></span>
         <div class="ab-group">
-          <label class="ab-field"><span>Time (s)</span><input id="secondsInput" type="number" min="1" max="300" value="20" /></label>
+          <label class="ab-field"><span>Time (s)</span><input id="secondsInput" type="number" min="1" max="600" value="20" /></label>
           <label class="ab-field"><span>Seed</span><input id="seedInput" type="number" value="0" /></label>
           <button type="button" class="btn btn-ghost btn-sm ab-seedbtn" id="btnNextSeed" title="Advance seed by worker count">+N</button>
           <label class="ab-field"><span>Workers</span>
-            <select id="workersSelect">
-              <option value="1">1</option>
-              <option value="2">2</option>
-              <option value="4" selected>4</option>
-              <option value="8">8</option>
+            <select id="workersSelect"></select>
+          </label>
+          <label class="ab-field"><span>Waves</span>
+            <select id="wavesSelect">
+              <option value="0">Auto</option>
+              <option>1</option><option>2</option><option>3</option><option>4</option>
             </select>
           </label>
         </div>
@@ -118,7 +119,7 @@
       <details class="sub-panel" id="switchPanel">
         <summary>Multi-State Switch Editor <span class="hint" id="stateCountBadge">(single state)</span></summary>
         <p class="hint">
-          Add 2+ states to solve multi-state RNA switches, on <code>Vienna</code> 1.8.5 (EternaJS ligand binding-site patch) or <code>Vienna2</code> (ViennaRNA 2.4.9 soft constraint).
+          Add 2+ states to solve multi-state RNA switches, on <code>Vienna</code> 1.8.5 (EternaJS ligand binding-site patch) or <code>Vienna2</code> (ViennaRNA 2.4.9 soft constraint). Positions and states are numbered from 1, as in the Eterna game. Puzzle JSON stores them from 0.
         </p>
         <div id="statesContainer"></div>
         <div class="inline-actions">
@@ -160,6 +161,7 @@
       <div class="field">
         <label for="initSeqInput">Warm-start / Eval seq (opt.)</label>
         <input id="initSeqInput" class="mono" type="text" spellcheck="false" placeholder="ACGU…" />
+        <label class="polish-option"><input id="polishOnly" type="checkbox" disabled /> Polish only</label>
       </div>
     </section>
 
@@ -251,43 +253,43 @@
   </main>
 
   <footer class="container footer">
-    <p class="footer-note">
-      Benchmarks, 26 Dec 2026: 95.27% of the 28k Eterna archive (26,439 / 27,753), 99.48% of multi-state switches (7,819 / 7,860), 0 false positives against the exact validator.
-    </p>
     <p>
-      <strong><a href="https://github.com/rhiju/rnanvil" target="_blank" rel="noopener noreferrer">RNAnvil Omni</a></strong> — Rhiju Das, Stanford University · Built in C++17 &amp; WebAssembly.
-      Full CLI portfolio (<code>rnanvil-omni</code>, including optional local NuPACK 3.0.6, OR-Tools CP-SAT, and Sherlock Slurm workflows) is documented in the repository <code>README.md</code> and <code>AGENTS.md</code>.
+      <strong><a href="https://github.com/rhiju/rnanvil" target="_blank" rel="noopener noreferrer">RNAnvil Omni</a></strong> — Rhiju Das, Stanford University and HHMI (2026) · Built in C++17 &amp; WebAssembly.
+      Full CLI portfolio (<code>rnanvil-omni</code>, including optional local NuPACK 3.0.6, OR-Tools CP-SAT, and Sherlock Slurm workflows) is documented in the repository <a href="https://github.com/rhiju/rnanvil/blob/main/README.md" target="_blank" rel="noopener noreferrer"><code>README.md</code></a> and <a href="https://github.com/rhiju/rnanvil/blob/main/AGENTS.md" target="_blank" rel="noopener noreferrer"><code>AGENTS.md</code></a>.
     </p>
     <p class="footer-note">
-      Folding engine credits: <strong>EternaFold</strong> (BSD-3, Stanford / CONTRAfold) ·
-      <strong>LinearFoldE</strong> (Huang et al. 2019, non-fee research/educational redistribution) ·
-      <strong>ViennaRNA</strong> 1.8.5 (with EternaJS ligand patch) &amp; 2.4.9 (University of Vienna TBI, non-fee research/educational redistribution).
+      Folding engine credits: <strong><a href="https://github.com/eternagame/EternaFold" target="_blank" rel="noopener noreferrer">EternaFold</a></strong> (BSD-3, Stanford / CONTRAfold) ·
+      <strong><a href="https://github.com/LinearFold/LinearFold" target="_blank" rel="noopener noreferrer">LinearFoldE</a></strong> (Huang et al. 2019, non-fee research/educational redistribution) ·
+      <strong><a href="https://www.tbi.univie.ac.at/RNA/" target="_blank" rel="noopener noreferrer">ViennaRNA</a></strong> <a href="https://www.tbi.univie.ac.at/RNA/download/sourcecode/1_8_x/" target="_blank" rel="noopener noreferrer">1.8.5</a> (with EternaJS ligand patch) &amp; <a href="https://github.com/ViennaRNA/ViennaRNA/releases/tag/v2.4.9" target="_blank" rel="noopener noreferrer">2.4.9</a> (University of Vienna TBI, non-fee research/educational redistribution).
       NuPACK 3.0.6 requires a separate academic license and is available in the local CLI only.
     </p>
     <p class="footer-note">
-      Solver credits: several RNAnvil solvers build on <strong>Autokit</strong> (MIT, &copy; 2026 Amit Kohli) &mdash;
-      <a href="https://github.com/apsk14/autokit" target="_blank" rel="noopener noreferrer">github.com/apsk14/autokit</a>,
+      Solver credits: several RNAnvil solvers build on <strong><a href="https://github.com/apsk14/autokit" target="_blank" rel="noopener noreferrer">Autokit</a></strong> (MIT, &copy; 2026 Amit Kohli) &mdash;
       Kohli, Dave, Sodhi, Agrawal, Sankhe, Elmaaroufi, Fu &amp; Zaharia, <em>Auto-evolved Kits for Nucleic Acid Design</em>, arXiv:2612.13014.
       All five <code>inv_rna</code> solvers (<code>solver_a</code>&ndash;<code>solver_e</code>) are ports of its solvers.
     </p>
     <p class="footer-note">
-      Puzzle library: 27,115 puzzles created by Eterna players, used here under
+      <a href="https://eternagame.org/puzzles" target="_blank" rel="noopener noreferrer">Puzzle library</a>: 27,115 puzzles created by Eterna players, used here under
       <a href="https://creativecommons.org/licenses/by-nc-sa/3.0/" target="_blank" rel="noopener noreferrer">CC&nbsp;BY-NC-SA&nbsp;3.0</a>.
       Each puzzle is shown with its title and author and links back to its page on eternagame.org.
+    </p>
+    <p class="footer-note">
+      Benchmarks, 26 Dec 2026: 95.27% of the 28k Eterna archive (26,439 / 27,753), 99.48% of multi-state switches (7,819 / 7,860), 0 false positives against the exact validator.
+      <a href="https://github.com/rhiju/rnanvil/blob/main/docs/OMNI_28K_REPORT.md" target="_blank" rel="noopener noreferrer">Full benchmark report</a>.
     </p>
     <details class="licenses">
       <summary>Licenses &amp; notices</summary>
       <!--LICENSE_TEXT_START-->
       <p class="footer-note">
-        Full texts: <a href="LICENSE.txt">RNAnvil (MIT)</a> &middot;
-        <a href="THIRD_PARTY_LICENSES.txt">third-party notices</a> (ViennaRNA, EternaFold/CONTRAfold, LinearFoldE, Autokit).
+        Full texts: <a href="https://github.com/rhiju/rnanvil/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">RNAnvil (MIT)</a> &middot;
+        <a href="https://github.com/rhiju/rnanvil/blob/main/THIRD_PARTY_LICENSES.md" target="_blank" rel="noopener noreferrer">third-party notices</a> (ViennaRNA, EternaFold/CONTRAfold, LinearFoldE, Autokit).
       </p>
       <!--LICENSE_TEXT_END-->
     </details>
   </footer>
 
-  <script src="presets.js?v=2.1.1-ui9"></script>
-  <script src="library.js?v=2.1.1-ui9"></script>
-  <script src="app.js?v=2.1.1-ui11"></script>
+  <script src="presets.js?v=2.5.0-ui2"></script>
+  <script src="library.js?v=2.5.0-ui2"></script>
+  <script src="app.js?v=2.5.0-ui2"></script>
 </body>
 </html>

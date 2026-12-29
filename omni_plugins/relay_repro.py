@@ -32,7 +32,7 @@ if str(HERE) not in sys.path:
 import quota_utils as qu
 
 _RN_ROOT = HERE.parent if HERE.name == "omni_plugins" else HERE
-_HOME = os.environ.get("HOME", "/home/rhiju")
+_HOME = os.path.expanduser("~")
 _GHOME = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
 
 def _first_exist(*cands: str) -> str:

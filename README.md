@@ -34,14 +34,14 @@ Across the **full 28,085-puzzle Eterna archive** (`27,753` valid, `27,741` Judge
 
 ## Option 1: Open the single file (easiest — no install, no server)
 
-Download **[`web/rnanvil_standalone.html`](web/rnanvil_standalone.html)** (`4.73 MiB`) and double-click it. That is the whole install. It is one HTML file you can email or put on a USB stick, it makes **zero network requests of any kind**, and nothing you type ever leaves your machine.
+Download **[`web/rnanvil_standalone.html`](web/rnanvil_standalone.html)** (`5.03 MiB`) and double-click it. That is the whole install. It is one HTML file you can email or put on a USB stick, it makes **zero network requests of any kind**, and nothing you type ever leaves your machine.
 
 > **No download, no install:** the same app is hosted at **[rhiju.github.io/rnanvil](https://rhiju.github.io/rnanvil/)**. Because that page has a real origin rather than `file://`, it *also* gets live Eterna puzzle fetch — see the first row of the table below.
 
 Inside that one file:
 
 - **All 5 open/research folding engines** — `Vienna` 1.8.5 (with the EternaJS `-4.86 kcal/mol` aptamer patch, partition function, **and `RNAinverse`**), `Vienna2` 2.4.9 (single-state, aptamer switches, partition function, **and `RNAinverse`**), `EternaFold`, `EternaFoldThreshknot` (pseudoknots), `LinearFoldE`.
-- **The complete non-NuPACK C++17 RNAnvil v1.3 Omni portfolio (26 specialized solver algorithms)** compiled to WebAssembly, running in `1/2/4/8` parallel Web Workers with automatic **two-wave cross-worker elite relay** (no `SharedArrayBuffer` needed): `solver_mfe`, `solver_switch_omni`, `solver_switch_r6`, `solver_switch_polish`, `solver_long_splice` (cut-and-splice, `FragmentDesigner`, PK crossing-helix orientation), `solver_single_omni`, `solver_hairpin_grow`, all five Autokit `inv_rna` solvers (`solver_inv_ab`, `solver_inv_c` with real `RNAinverse`, `solver_inv_de`), all five `p94`/`p97`/`p99`/`p100a`/`p100b` quota solvers + `au_lowgc`, `solver_f`, `solver_cegar_lns`, `solver_motif_clamp`, `solver_boltz_v1`, `solver_boltz_v2`, `solver_ef_adjoint`, `solver_ef_construct`, `solver_ef_polish`, `solver_lfe`, and `solver_tk`. See [`docs/SOLVERS.md`](docs/SOLVERS.md).
+- **The complete non-NuPACK C++17 RNAnvil v1.4 Omni portfolio (29 specialized solver headers)** compiled to WebAssembly, running in up to `16` parallel Web Workers (budget up to `600 s`) with **multi-wave (`1–4`) classified seed pools** (`feasible`, `infeasible`, `surrogate`, `switch`), **ordered finisher chains**, optional **polish-only** mode, and no `SharedArrayBuffer` required: `solver_mfe`, `solver_switch_omni`, `solver_switch_r6`, `solver_switch_polish` (>4-state `switch_polish_p4`), `solver_long_splice` (cut-and-splice, `FragmentDesigner`, PK crossing-helix orientation), `solver_single_omni`, `solver_hairpin_grow`, all five Autokit `inv_rna` solvers (`solver_inv_ab`, `solver_inv_c` with real `RNAinverse`, `solver_inv_de`), all five `p94`/`p97`/`p99`/`p100a`/`p100b` quota solvers + broader `au_lowgc` (`max_gc ≤ 40`), `solver_f`, `solver_cegar_lns` + `solver_coupled_cp` (coupled block B&B & rival-cut LNS + `ef_cegar_sat`), `solver_motif_clamp` (`L ≤ 400`), `solver_donor_relay`, `solver_boltz_v1`, `solver_boltz_v2` (incl. PF-off/aptamer downgrade), `solver_ef_adjoint` (dynamic WASM memory gate up to ~1,070 nt), `solver_ef_construct`, `solver_ef_polish`, `solver_lfe` + `solver_lfe_repair` (bulge-layout stack DP, subdomain prepolish, repair beam & surrogate-off schedule), and `solver_tk`. See [`docs/SOLVERS.md`](docs/SOLVERS.md).
 - **An offline library of 27,115 Eterna puzzles** (updated 2026-12-29 through puzzle `16668983`), searchable by puzzle ID, title or player, plus 13 worked presets.
 - Live `bp`/`gap`/`evals` streaming, a multi-state switch editor, a mismatch viewer, CSV/JSON import, and Copy Sequence / FASTA / JSON export.
 
@@ -53,9 +53,9 @@ Option 1 (`rnanvil_standalone.html`) now includes **all portable non-NuPACK solv
 |---|---|---|
 | **Live Eterna puzzle fetch** (for puzzles published after the `2026-12-29` library snapshot) — **only when the file is opened from disk** | A `file://` page sends `Origin: null`, which the Eterna API's CORS allowlist rejects, and must: `null` is also what a sandboxed iframe on any site reports. Serving the *same* file from an allowlisted origin lifts this. | **[rhiju.github.io/rnanvil](https://rhiju.github.io/rnanvil/)** (nothing to install), **[Option 2](#option-2-serve-the-web-app-locally-adds-live-eterna-fetch)** (`python3 -m http.server`), or paste the structure by hand |
 | **`NuPACK` engine** (965 archive solves) and **4 unsupported archive engines** (`RibonanzaNet-SS`, `LinearFoldV`, `LinearFoldC`, `ContraFold`) | We do not ship NuPACK: its Caltech license terms for 3.0.6 have not been obtained and reviewed, so RNAnvil contains only wrapper code that calls a NuPACK you install yourself. Its complexity-5 pseudoknot path also isolates each call in a `fork()`ed child, which WASM cannot do (that isolation is a crash safeguard, not a requirement of the algorithm). The other 4 engines are not implemented in RNAnvil. | **[Option 3](#option-3-native-c17-cli-full-portfolio)** (locally licensed NuPACK CLI) |
-| **External `contrafold` certification & `L > 800` `ef_adjoint`** | WASM has no subprocesses (EternaFold certifies via in-process `float64` Viterbi) and caps `O(L²)` `ef_adjoint` at `L ≤ 800` in 32-bit linear memory (`solver_ef_construct` covers `L > 800` in `O(L)` memory). | **[Option 3](#option-3-native-c17-cli-full-portfolio)** |
-| **Large global OR-Tools CP-SAT models (100+ coupled variables)** | Option 1 replaces local CP-SAT/CEGAR/motif-clamping with fast zero-dependency C++17 Branch-and-Bound; very large global OR-Tools models remain native Python only. | **[Option 3](#option-3-native-c17-cli-full-portfolio)** (`./rnanvil-omni`) |
-| **Batch CSV→JSONL solving, `--resume`, `--relay`, OpenMP/fork `--jobs`, > 8 cores / Slurm arrays** | Browser solves one puzzle at a time on up to 8 local Web Workers. | **[Option 3](#option-3-native-c17-cli-full-portfolio)** |
+| **External `contrafold` certification & very long `ef_adjoint`** | WASM has no subprocesses (EternaFold certifies via in-process `float64` Viterbi) and dynamically caps `O(L²)` `ef_adjoint` to a 240 MiB per-worker budget (`L ≲ 1,070`; `solver_ef_construct` covers longer targets in `O(L)` memory). | **[Option 3](#option-3-native-c17-cli-full-portfolio)** |
+| **Global OR-Tools CP-SAT models (100+ coupled variables)** | Option 1 uses a zero-dependency C++17 coupled block CP / rival-cut LNS engine (`solver_coupled_cp.hpp`, up to 56 coupled units); very large global OR-Tools models remain native Python only. | **[Option 3](#option-3-native-c17-cli-full-portfolio)** (`./rnanvil-omni`) |
+| **Batch CSV→JSONL solving, `--resume`, OpenMP/fork `--jobs`, Slurm arrays** | Browser solves one puzzle at a time on up to 16 local Web Workers (with 1–4 relay waves and up to 600 s budget). | **[Option 3](#option-3-native-c17-cli-full-portfolio)** |
 
 Regenerate the file after any change with `python3 web/bundle_single_html.py` (or `bash web/build_wasm.sh`, which does it automatically).
 
@@ -85,7 +85,7 @@ This is also the mode to use when editing `app.js` / `style.css` / `index.html`.
 # 1. Build open/research folding engine backends into ./engines/
 bash scripts/install_engines.sh
 
-# 2. Build portable C++17 binary (AVX2+FMA, no AVX-512) — or `make native`
+# 2. Build portable C++17 binary (AVX2+FMA on x86_64, auto-detects OpenMP / Apple clang) — or `make native`
 make portable
 
 # 3. Smoke-test all installed engines on examples/sample_puzzles.csv
@@ -158,7 +158,7 @@ Columns match [`eterna-validator`](https://github.com/eternagame/eterna-validato
 - `structure`: dot-bracket target (`()` standard, `[]{}<>` / letters for pseudoknots)
 - `constraints`: e.g. `SHAPE,0`, `SHAPE,0,GC,10,GU,5,AU,20`, or `SHAPE,0,SHAPE,1`
 - `locks`: `x` = locked base (identity from `begin_sequence`), `o` = designable
-- `states`: optional JSON array for multi-state / aptamer switches (`type`, `secstruct`, `site`, `concentration`, `fold_version`)
+- `states`: optional JSON array for multi-state / aptamer switches (`type`, `secstruct`, `site`, `concentration`, `fold_version`). Positions and states are numbered from 1, as in the Eterna game. Puzzle JSON stores them from 0.
 
 ---
 

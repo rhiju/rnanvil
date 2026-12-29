@@ -119,7 +119,7 @@ for mode in a b; do
         /tmp/bench_inv_ab "$1" "$csv" "$tsv" "$2" 15 17
     ' sh "$mode" > "/tmp/ab_final_$mode.jsonl"
 done
-em=/home/rhiju/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
+em=$HOME/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
 for flags in "-DRNANVIL_WASM_V1 -DRNANVIL_WASM_LFE" "-DRNANVIL_WASM_V2"; do
 echo '#include "solver_inv_ab.hpp"' | "$em" -std=c++17 -Isrc -Isrc/efadj $flags -x c++ -fsyntax-only - && echo "$flags OK" || exit 1
 done

@@ -1,7 +1,7 @@
 /* RNAnvil Web Worker: manages rnanvil.wasm (V1/EF/EFTK/LFE) and lazy rnanvil_v2.wasm (Vienna2). */
 "use strict";
 
-const ASSET_VER = "2.4.0-v1.3-omni";
+const ASSET_VER = "2.5.0-ui2";
 
 let modV1 = null;
 let modV2 = null;
@@ -34,6 +34,9 @@ async function ensureModule(folder) {
       }).then((m) => {
         modV2 = m;
         return m;
+      }).catch((e) => {
+        initPromiseV2 = null;
+        throw e;
       });
     }
     return initPromiseV2;
@@ -46,6 +49,9 @@ async function ensureModule(folder) {
     }).then((m) => {
       modV1 = m;
       return m;
+    }).catch((e) => {
+      initPromiseV1 = null;
+      throw e;
     });
   }
   return initPromiseV1;
@@ -85,17 +91,20 @@ self.onmessage = async function (ev) {
       });
       const m = await ensureModule(puzzle.folder || "Vienna");
       self.postMessage({ type: "status", text: "Solving..." });
-      const res = callJson(
-        m,
-        "rnanvil_solve_json",
-        ["string", "number", "number", "string"],
-        [
-          JSON.stringify(puzzle),
-          Number(msg.seconds || 15),
-          Number(msg.seed || 0),
-          String(msg.initSeq || ""),
-        ]
-      );
+      const rawInit = Array.isArray(msg.init_seqs) ? msg.init_seqs : (msg.initSeq ? [msg.initSeq] : []);
+      const init = rawInit.map(String).filter(Boolean).slice(0, 12);
+      const opts = {
+        seconds: Number(msg.seconds || 15), seed: Number(msg.seed || 0),
+        worker_id: Number(msg.worker_id || 0), init_seqs: init,
+        polish_only: !!msg.polish_only, run_finishers: msg.run_finishers !== false,
+        relay_waves: Number(msg.relay_waves || 1),
+      };
+      if (msg.pool && typeof msg.pool === "object") opts.pool = msg.pool;
+      const json = JSON.stringify(puzzle);
+      const res = m._rnanvil_solve_v2_json
+        ? callJson(m, "rnanvil_solve_v2_json", ["string", "string"], [json, JSON.stringify(opts)])
+        : callJson(m, m._rnanvil_solve_seeded_json ? "rnanvil_solve_seeded_json" : "rnanvil_solve_json",
+            ["string", "number", "number", "string"], [json, opts.seconds, opts.seed, init[0] || ""]);
       self.postMessage({ type: "solve_result", result: res });
       return;
     }

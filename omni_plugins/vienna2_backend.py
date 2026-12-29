@@ -50,7 +50,7 @@ def _first_existing(*candidates: str) -> str:
 
 def _resolve_lib_path() -> str:
     here = Path(__file__).resolve()
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     ghome = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
     eng_dir = os.environ.get("RNANVIL_ENGINES_DIR", "")
     rnanvil_dir = str(here.parents[2]) if len(here.parents) >= 3 else ""
@@ -65,7 +65,7 @@ def _resolve_lib_path() -> str:
 
 
 def _resolve_prog(env_name: str, rel_name: str, alt_name: str) -> str:
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     ghome = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
     eng_dir = os.environ.get("RNANVIL_ENGINES_DIR", "")
     rnanvil_dir = str(Path(__file__).resolve().parents[2]) if len(Path(__file__).resolve().parents) >= 3 else ""

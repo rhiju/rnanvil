@@ -255,6 +255,8 @@ struct Search {
     IDs defects(const State& a) const {
         IDs dist(g.comps.size(),5), ids;
         for (int k : required) {
+            // EvalResult owns one energy, gap and distance per state.
+            if (!a.ev.state_bps[k] || int(a.ev.preds[k].size())!=p.n) continue;
             auto pt=pair_table(a.ev.preds[k]);
             for (int i=0; i<p.n; ++i) if (pt[i]!=p.states[k].target_pt[i])
                 for (int j=std::max(0,i-4); j<=std::min(p.n-1,i+4); ++j) {
@@ -360,6 +362,7 @@ struct Search {
         };
         for (int i=1; i<p.n; ++i) link(i-1,i);
         for (int k : required) {
+            if (int(a.ev.preds[k].size())!=p.n) continue;
             auto pt=pair_table(a.ev.preds[k]);
             for (int i=0; i<p.n; ++i) if (pt[i]>i) link(i,pt[i]);
         }
@@ -442,9 +445,18 @@ inline void solve_switch_polish(const Puzzle& pz, const TargetGraph& g, EngineHu
                                 int worker_id, int seed, SolveOutcome& out,
                                 const std::vector<std::string>& init_seqs = {},
                                 bool polish_only = false) {
-    if (!pz.valid || pz.n<=0 || pz.states.size()<2 || pz.states.size()>4 ||
+    if (!pz.valid || pz.n<=0 || pz.states.size()<2 || out.solved ||
         (pz.folder!="Vienna" && pz.folder!="Vienna2") || !hub.supports(pz) ||
         stop_flag.load() || now_sec()>=deadline) return;
+    if (pz.folder=="Vienna2" && !hub.v2.site_available)
+        for (const auto& st:pz.states) if (st.uses_loop_site()) return;
     Search(pz,g,hub,deadline,stop_flag,worker_id,seed,out).run(init_seqs,polish_only);
+}
+inline void solve_switch_polish_p4(const Puzzle& pz, const TargetGraph& g, EngineHub& hub,
+                                   double deadline, std::atomic<bool>& stop_flag,
+                                   int worker_id, int seed, SolveOutcome& out,
+                                   const std::vector<std::string>& init_seqs = {},
+                                   bool polish_only = false) {
+    solve_switch_polish(pz,g,hub,deadline,stop_flag,worker_id,seed,out,init_seqs,polish_only);
 }
 } // namespace rnanvil::sw_polish

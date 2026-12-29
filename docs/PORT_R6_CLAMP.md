@@ -101,7 +101,7 @@ g++ -O3 -std=c++17 -fopenmp -Isrc -Isrc/efadj -mavx2 -mfma \
 test "$(objdump -d /tmp/rnanvil_v11_base_r6 | grep -c zmm || true)" -eq 0
 g++ -O3 -std=c++17 -mavx2 -mfma -fopenmp -Isrc -Isrc/efadj \
   tests/bench_r6_clamp.cpp -ldl -o /tmp/bench_r6_clamp
-em=/home/rhiju/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
+em=$HOME/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
 for v in V1 V2; do
   printf '#include "solver_motif_clamp.hpp"\n#include "solver_switch_r6.hpp"\n' |
     "$em" -std=c++17 -Isrc -Isrc/efadj -DRNANVIL_WASM_$v -fsyntax-only -x c++ -

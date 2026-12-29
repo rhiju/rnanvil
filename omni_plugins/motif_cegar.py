@@ -91,7 +91,7 @@ def _first_existing(*candidates: str) -> str:
 
 def _resolve_libs() -> Tuple[str, str, str]:
     here = Path(__file__).resolve()
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     ghome = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
     eng_dir = os.environ.get("RNANVIL_ENGINES_DIR", "")
     rnanvil_candidates = [str(here.parents[up]) for up in (2, 3) if len(here.parents) > up]

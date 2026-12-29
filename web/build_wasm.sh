@@ -144,7 +144,7 @@ em++ -O3 \
   -sINITIAL_MEMORY=67108864 \
   -sSTACK_SIZE=4194304 \
   -sENVIRONMENT=web,worker,node \
-  -sEXPORTED_FUNCTIONS='["_rnanvil_info_json","_rnanvil_eval_json","_rnanvil_solve_json"]' \
+  -sEXPORTED_FUNCTIONS='["_rnanvil_info_json","_rnanvil_eval_json","_rnanvil_solve_json","_rnanvil_solve_v2_json"]' \
   -sEXPORTED_RUNTIME_METHODS='["ccall","cwrap","UTF8ToString"]' \
   -o "$OUT_DIR/rnanvil.js"
 fi   # end Module 1 (--v2-only)
@@ -206,7 +206,7 @@ if [ "$PERMISSIVE_ONLY" -eq 0 ]; then
     -sINITIAL_MEMORY=67108864 \
     -sSTACK_SIZE=4194304 \
     -sENVIRONMENT=web,worker,node \
-    -sEXPORTED_FUNCTIONS='["_rnanvil_info_json","_rnanvil_eval_json","_rnanvil_solve_json"]' \
+    -sEXPORTED_FUNCTIONS='["_rnanvil_info_json","_rnanvil_eval_json","_rnanvil_solve_json","_rnanvil_solve_v2_json"]' \
     -sEXPORTED_RUNTIME_METHODS='["ccall","cwrap","UTF8ToString"]' \
     -o "$OUT_DIR/rnanvil_v2.js"
 fi

@@ -30,7 +30,7 @@ def _first_existing(*candidates: str) -> str:
 
 def _resolve_omni_plugins() -> str:
     ghome = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     for c in (
         os.environ.get("RNANVIL_OMNI_PLUGINS", ""),
         str(HERE) if HERE.name == "omni_plugins" else "",
@@ -45,7 +45,7 @@ def _resolve_omni_plugins() -> str:
 
 
 def _resolve_repro_runs(override: str = "") -> str:
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     ghome = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
     return _first_existing(
         override,

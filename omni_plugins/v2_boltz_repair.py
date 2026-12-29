@@ -41,7 +41,7 @@ def _first_existing(*candidates: str) -> str:
 
 
 def detect_cfg() -> dict[str, str]:
-    home = os.environ.get("HOME", "/home/rhiju")
+    home = os.path.expanduser("~")
     ghome = os.environ.get("GROUP_HOME", "/home/groups/rhiju")
     base_root = str(HERE.parents[1]) if len(HERE.parents) >= 2 and HERE.parents[0].name == "upgrades" else str(HERE.parent)
     rn_root = _first_existing(base_root, f"{ghome}/rhiju/rnanvil", f"{home}/src/eterna_hard_setup/rnanvil")

@@ -11,6 +11,7 @@
 #include "solver_ef_construct.hpp"
 #include "solver_ef_polish.hpp"
 #include "solver_boltz_v1.hpp"
+#include "solver_lfe_repair.hpp"
 #endif
 #ifndef RNANVIL_WASM_V1
 #include "solver_boltz_v2.hpp"
@@ -28,6 +29,8 @@
 #include "solver_switch_polish.hpp"
 #include "solver_switch_r6.hpp"
 #include "solver_cegar_lns.hpp"
+#include "solver_coupled_cp.hpp"
+#include "solver_donor_relay.hpp"
 #include "solver_tk.hpp"
 #include <algorithm>
 #include <atomic>
@@ -35,6 +38,50 @@
 #include <vector>
 
 namespace rnanvil {
+
+// Dynamic dense-DP memory gate for EternaFold adjoint in WebAssembly (~220 * n^2 bytes).
+// Allows lengths up to ~1070 nt within a 240 MiB per-worker cap instead of a hardcoded 800 cutoff.
+inline bool ef_adjoint_fits_wasm(int n) {
+#ifdef __EMSCRIPTEN__
+    if (n <= 0) return false;
+    const size_t est_bytes = 220ULL * static_cast<size_t>(n) * static_cast<size_t>(n);
+    return est_bytes <= 240ULL * 1024ULL * 1024ULL;
+#else
+    return n > 0;
+#endif
+}
+
+inline void solve_lfe_repair_beam_adapter(const Puzzle& pz, const TargetGraph& g, EngineHub& hub,
+                                          double deadline, std::atomic<bool>& stop_flag,
+                                          int worker_id, int seed, SolveOutcome& out,
+                                          const std::vector<std::string>& init_seqs = {},
+                                          bool /*polish_only*/ = false) {
+#ifndef RNANVIL_WASM_V2
+    lfe_repair::solve_lfe_repair_beam(pz, g, hub, deadline, stop_flag, seed + worker_id * 31, out, init_seqs);
+#else
+    (void)pz; (void)g; (void)hub; (void)deadline; (void)stop_flag; (void)worker_id; (void)seed; (void)out; (void)init_seqs;
+#endif
+}
+
+inline void solve_lfe_surr_off_adapter(const Puzzle& pz, const TargetGraph& g, EngineHub& hub,
+                                       double deadline, std::atomic<bool>& stop_flag,
+                                       int worker_id, int seed, SolveOutcome& out,
+                                       const std::vector<std::string>& init_seqs = {},
+                                       bool /*polish_only*/ = false) {
+#ifndef RNANVIL_WASM_V2
+    lfe_repair::solve_lfe_surr_off(pz, g, hub, deadline, stop_flag, seed + worker_id * 31, out, init_seqs);
+#else
+    (void)pz; (void)g; (void)hub; (void)deadline; (void)stop_flag; (void)worker_id; (void)seed; (void)out; (void)init_seqs;
+#endif
+}
+
+inline void solve_donor_relay_adapter(const Puzzle& pz, const TargetGraph& g, EngineHub& hub,
+                                      double deadline, std::atomic<bool>& stop_flag,
+                                      int worker_id, int seed, SolveOutcome& out,
+                                      const std::vector<std::string>& init_seqs = {},
+                                      bool /*polish_only*/ = false) {
+    donor_relay::solve_donor_relay(pz, g, hub, deadline, stop_flag, seed + worker_id * 37, out, init_seqs);
+}
 
 // Unified multi-phase omni dispatcher shared by both native CLI (main.cpp) and WebAssembly (wasm_api.cpp).
 // Preserves single-threaded safety on Vienna/Vienna2/NuPACK when called with threads=1.
@@ -50,10 +97,7 @@ inline void solve_primary_worker(const Puzzle& pz, const TargetGraph& g, EngineH
     if (pz.folder == "EternaFoldThreshknot" && !pz.states.empty() &&
         (pz.states[0].type == "pseudoknot" || pz.states[0].has_pk)) {
 #ifndef RNANVIL_WASM_V2
-        bool allow_adj = true;
-#ifdef __EMSCRIPTEN__
-        allow_adj = (pz.n <= 800);
-#endif
+        bool allow_adj = ef_adjoint_fits_wasm(pz.n);
         if (allow_adj) {
             double now = now_sec();
             double rem = deadline - now;
@@ -105,10 +149,22 @@ inline void solve_primary_worker(const Puzzle& pz, const TargetGraph& g, EngineH
     if (pz.folder == "LinearFoldE") {
 #ifndef RNANVIL_WASM_V2
         unsigned lk = static_cast<unsigned>(seed + worker_id);
-        if (!polish_only && !(seed == 0 && worker_id == 0) && (lk & 1u) == 1u) {
-            emit_wasm_progress(out.evals, out.bp, out.gap, now_sec(), "efc_init", out.seq, true);
-            ef_construct::solve_ef_construct(pz, g, hub, deadline, stop_flag, worker_id, seed, out, init_seqs, false);
-            return;
+        if (!polish_only && !(seed == 0 && worker_id == 0)) {
+            if ((lk & 3u) == 1u) {
+                emit_wasm_progress(out.evals, out.bp, out.gap, now_sec(), "efc_init", out.seq, true);
+                ef_construct::solve_ef_construct(pz, g, hub, deadline, stop_flag, worker_id, seed, out, init_seqs, false);
+                return;
+            }
+            if ((lk & 3u) == 2u) {
+                emit_wasm_progress(out.evals, out.bp, out.gap, now_sec(), "lfe_beam_init", out.seq, true);
+                solve_lfe_repair_beam_adapter(pz, g, hub, deadline, stop_flag, worker_id, seed, out, init_seqs, false);
+                return;
+            }
+            if ((lk & 3u) == 3u) {
+                emit_wasm_progress(out.evals, out.bp, out.gap, now_sec(), "lfe_soff_init", out.seq, true);
+                solve_lfe_surr_off_adapter(pz, g, hub, deadline, stop_flag, worker_id, seed, out, init_seqs, false);
+                return;
+            }
         }
 #endif
         lfe_omni::solve_lfe_omni(pz, g, hub, deadline, stop_flag, worker_id, seed, out, init_seqs, polish_only);
@@ -175,10 +231,7 @@ inline void solve_primary_worker(const Puzzle& pz, const TargetGraph& g, EngineH
     // Single-state Vienna / Vienna2 / EternaFold / non-PK EternaFoldThreshknot:
 #ifndef RNANVIL_WASM_V2
     if (!is_switch && pz.folder == "EternaFold" && !polish_only) {
-        bool allow_adj = true;
-#ifdef __EMSCRIPTEN__
-        allow_adj = (pz.n <= 800);
-#endif
+        bool allow_adj = ef_adjoint_fits_wasm(pz.n);
         unsigned lk = static_cast<unsigned>(seed + worker_id);
         if (rem >= 4.0 && !(seed == 0 && worker_id == 0)) {
             if ((lk & 3u) == 1u || (!allow_adj && (lk & 1u) == 1u)) {
@@ -247,8 +300,8 @@ inline void solve_primary_worker(const Puzzle& pz, const TargetGraph& g, EngineH
             }
             return;
         }
-        // Ultra-low-GC (GC <= 1) omit-G opening boost on lane 6
-        if ((lk & 7u) == 6u && pz.con.max_gc >= 0 && pz.con.max_gc <= 1 && rem >= 6.0) {
+        // Low-GC (max_gc <= 40 and < L/6) budgeted AU/GC opening boost on lane 6
+        if ((lk & 7u) == 6u && p94_100a::lowgc_eligible(pz) && rem >= 6.0) {
             double au_budget = std::min(4.0, rem * 0.28);
             emit_wasm_progress(out.evals, out.bp, out.gap, now, "aulow_init", out.seq, true);
             p94_100a::solve_au_lowgc(pz, g, hub, now + au_budget, stop_flag, worker_id, seed, out, init_seqs, false);
@@ -375,14 +428,18 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
 #ifndef RNANVIL_WASM_V2
         bool can_boltz = (pz.n <= 800 && hub.v1.has_partition() &&
                           (pz.states[0].type == "single" || pz.states[0].fold_version >= 2));
-        bool small_clamp = (pz.n <= 120);
-        bool low_gc = (pz.con.max_gc >= 0 && pz.con.max_gc <= 1);
-        switch (lane_key & 7u) {
+        // Match rnanvil_omni.py:666,695: gate motif_clamp on isolated base pairs (has_lone), not length alone.
+        bool clamp_ok = (pz.has_lone && pz.n <= 400);
+        bool low_gc = p94_100a::lowgc_eligible(pz);
+        // Lanes 0-7 preserve Wave-1 assignments (lane 4 keeps inv_c+inv_d at all lengths;
+        // lane 6 gives L < 400 to solver_b; lane 2 gives p94 a dedicated Wave-1 slot when !has_lone);
+        // lanes 8-15 add coupled rival-cut LNS, donor-probe relay, and p94 for wider pools/waves.
+        switch (lane_key & 15u) {
             case 0: run_pair(p100b::solve_p100b, "p100b_init", cegar_lns::solve_p99_cegar, "p99_init"); break;
             case 1: run_pair(hairpin_grow::solve_hairpin_grow, "hg_init", p97::solve_p97, "p97_init"); break;
             case 2:
-                if (small_clamp) run_pair(motif_clamp::solve_motif_clamp, "mclamp_init", solver_f::solve_solver_f, "sf_init");
-                else run_pair(p94_100a::solve_p100a, "p100a_init", solver_f::solve_solver_f, "sf_init");
+                if (clamp_ok) run_pair(motif_clamp::solve_motif_clamp, "mclamp_init", solver_f::solve_solver_f, "sf_init");
+                else run_pair(p94_100a::solve_p94, "p94_init", solver_f::solve_solver_f, "sf_init");
                 break;
             case 3:
                 if (can_boltz) run_pair(inv_de::solve_solver_e_linkage, "inve_init", boltz_v1::solve_boltz_v1, "boltz_v1_init");
@@ -391,10 +448,13 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
             case 4: run_pair(inv_c::solve_solver_c_full, "invc_init", inv_de::solve_solver_d_full, "invd_init"); break;
             case 5: run_pair(p97::solve_p97, "p97_init", inv_ab::solve_solver_a_factors, "inva_init"); break;
             case 6:
-                if (small_clamp) run_pair(p94_100a::solve_p100a, "p100a_init", inv_ab::solve_solver_b_pyramid, "invb_init");
+                // rnanvil_omni.py _tier1_plan (line 465) runs solver_b on ordinary Vienna singles
+                // with L < 400; at L >= 400 it drops to solver_c/e/a. p94 keeps L >= 400 here and
+                // also has dedicated L < 400 coverage via lane 2 (!has_lone) and lane 14 (all).
+                if (pz.n < 400) run_pair(p94_100a::solve_p100a, "p100a_init", inv_ab::solve_solver_b_pyramid, "invb_init");
                 else run_pair(p94_100a::solve_p100a, "p100a_init", p94_100a::solve_p94, "p94_init");
                 break;
-            default:
+            case 7:
                 if (low_gc) {
                     if (pz.n >= 200) run_pair(p94_100a::solve_au_lowgc, "aulow_init", long_splice::solve_cut_splice, "cs_init");
                     else run_pair(p94_100a::solve_au_lowgc, "aulow_init", hairpin_grow::solve_hairpin_grow, "hg_init");
@@ -405,6 +465,20 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
                     run_pair(cegar_lns::solve_motif_cegar, "cegar_init", hairpin_grow::solve_hairpin_grow, "hg_init");
                 }
                 break;
+            case 8: run_pair(coupled_cp::solve_lns_rival_cuts, "lns_cp_init", solve_donor_relay_adapter, "donor_init"); break;
+            case 9: run_pair(solve_donor_relay_adapter, "donor_init", cegar_lns::solve_p99_cegar, "p99_init"); break;
+            case 10: run_pair(coupled_cp::solve_lns_rival_cuts, "lns_cp_init", p100b::solve_p100b, "p100b_init"); break;
+            case 11: run_pair(p97::solve_p97, "p97_init", solve_donor_relay_adapter, "donor_init"); break;
+            case 12: run_pair(inv_c::solve_solver_c_full, "invc_init", coupled_cp::solve_lns_rival_cuts, "lns_cp_init"); break;
+            case 13:
+                if (clamp_ok) run_pair(motif_clamp::solve_motif_clamp, "mclamp_init", coupled_cp::solve_lns_rival_cuts, "lns_cp_init");
+                else run_pair(solver_f::solve_solver_f, "sf_init", coupled_cp::solve_lns_rival_cuts, "lns_cp_init");
+                break;
+            case 14: run_pair(p94_100a::solve_p94, "p94_init", solve_donor_relay_adapter, "donor_init"); break;
+            default:
+                if (can_boltz) run_pair(boltz_v1::solve_boltz_v1, "boltz_v1_init", coupled_cp::solve_lns_rival_cuts, "lns_cp_init");
+                else run_pair(cegar_lns::solve_motif_cegar, "cegar_init", solve_donor_relay_adapter, "donor_init");
+                break;
         }
 #endif
         return;
@@ -412,10 +486,10 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
 
     if (is_v2) {
 #ifndef RNANVIL_WASM_V1
-        bool can_boltz = (pz.n <= 800 && pz.states[0].type == "single" && hub.v2.has_partition());
-        bool small_clamp = (pz.n <= 120);
-        bool low_gc = (pz.con.max_gc >= 0 && pz.con.max_gc <= 1);
-        switch (lane_key & 7u) {
+        bool can_boltz = (pz.n <= 800);
+        bool clamp_ok = (pz.has_lone && pz.n <= 400);
+        bool low_gc = p94_100a::lowgc_eligible(pz);
+        switch (lane_key & 15u) {
             case 0: run_pair(p100b::solve_p100b, "p100b_init", cegar_lns::solve_motif_cegar, "cegar_init"); break;
             case 1:
                 if (can_boltz) run_pair(hairpin_grow::solve_hairpin_grow, "hg_init", boltz_v2::solve_boltz_v2, "boltz_v2_init");
@@ -426,7 +500,7 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
             case 4: run_pair(inv_c::solve_solver_c_full, "invc_init", p94_100a::solve_p100a, "p100a_init"); break;
             case 5:
                 if (can_boltz) {
-                    if (small_clamp) run_pair(boltz_v2::solve_boltz_v2, "boltz_v2_init", motif_clamp::solve_motif_clamp, "mclamp_init");
+                    if (clamp_ok) run_pair(boltz_v2::solve_boltz_v2, "boltz_v2_init", motif_clamp::solve_motif_clamp, "mclamp_init");
                     else run_pair(boltz_v2::solve_boltz_v2, "boltz_v2_init", p94_100a::solve_p94, "p94_init");
                 } else {
                     run_pair(solver_f::solve_solver_f, "sf_init", cegar_lns::solve_motif_cegar, "cegar_init");
@@ -435,7 +509,7 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
             // p97 supports Vienna2 (solver_p97.hpp supported()) but had no V2 lane.
             // p100b keeps lanes 0 and 7, so this slot can carry p97 instead.
             case 6: run_pair(inv_ab::solve_solver_b_pyramid, "invb_init", p97::solve_p97, "p97_init"); break;
-            default:
+            case 7:
                 if (low_gc) {
                     if (pz.n >= 200) run_pair(p94_100a::solve_au_lowgc, "aulow_init", long_splice::solve_cut_splice, "cs_init");
                     else run_pair(p94_100a::solve_au_lowgc, "aulow_init", hairpin_grow::solve_hairpin_grow, "hg_init");
@@ -445,6 +519,17 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
                     run_pair(solver_f::solve_solver_f, "sf_init", p100b::solve_p100b, "p100b_init");
                 }
                 break;
+            case 8: run_pair(coupled_cp::solve_lns_rival_cuts, "lns_cp_init", solve_donor_relay_adapter, "donor_init"); break;
+            case 9: run_pair(solve_donor_relay_adapter, "donor_init", cegar_lns::solve_p99_cegar, "p99_init"); break;
+            case 10: run_pair(coupled_cp::solve_lns_rival_cuts, "lns_cp_init", p97::solve_p97, "p97_init"); break;
+            case 11: run_pair(boltz_v2::solve_boltz_v2, "boltz_v2_init", solve_donor_relay_adapter, "donor_init"); break;
+            case 12: run_pair(inv_c::solve_solver_c_full, "invc_init", coupled_cp::solve_lns_rival_cuts, "lns_cp_init"); break;
+            case 13:
+                if (clamp_ok) run_pair(motif_clamp::solve_motif_clamp, "mclamp_init", coupled_cp::solve_lns_rival_cuts, "lns_cp_init");
+                else run_pair(solver_f::solve_solver_f, "sf_init", coupled_cp::solve_lns_rival_cuts, "lns_cp_init");
+                break;
+            case 14: run_pair(p94_100a::solve_p100a, "p100a_init", solve_donor_relay_adapter, "donor_init"); break;
+            default: run_pair(cegar_lns::solve_motif_cegar, "cegar_init", coupled_cp::solve_lns_rival_cuts, "lns_cp_init"); break;
         }
 #endif
         return;
@@ -452,10 +537,8 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
 
     if (is_ef) {
 #ifndef RNANVIL_WASM_V2
-        bool low_gc = (pz.con.max_gc >= 0 && pz.con.max_gc <= 1);
-        // Widened from 4 lanes to 8. solver_d and p99_cegar both accept EternaFold
-        // (inv_de::detail::solve and cegar_lns::solve list it) but had no lane, so
-        // four lanes could not reach them at all. Lanes 0-3 are unchanged.
+        bool low_gc = p94_100a::lowgc_eligible(pz);
+        // Lanes 0-6 unchanged; lane 7 uses dedicated ef_cegar_sat (p99_cegar stays on lane 5).
         switch (lane_key & 7u) {
             case 0: run_pair(ef_polish::solve_ef_fast_polish, "ef_fast_init", ef_construct::solve_ef_construct, "efc_init"); break;
             case 1: run_pair(ef_polish::solve_ef_fast_polish, "ef_fast_init", cegar_lns::solve_motif_cegar, "cegar_init"); break;
@@ -467,7 +550,7 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
             case 4: run_pair(inv_de::solve_solver_d_full, "invd_init", ef_polish::solve_ef_fast_polish, "ef_fast_init"); break;
             case 5: run_pair(cegar_lns::solve_p99_cegar, "p99_init", ef_construct::solve_ef_construct, "efc_init"); break;
             case 6: run_pair(ef_polish::solve_ef_sa_bp1, "ef_sa_init", inv_de::solve_solver_d_full, "invd_init"); break;
-            default: run_pair(ef_construct::solve_ef_construct, "efc_init", cegar_lns::solve_p99_cegar, "p99_init"); break;
+            default: run_pair(ef_construct::solve_ef_construct, "efc_init", cegar_lns::solve_ef_cegar_sat, "ef_sat_init"); break;
         }
 #endif
         return;
@@ -475,15 +558,17 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
 
     if (is_lfe) {
 #ifndef RNANVIL_WASM_V2
-        // Widened from 2 lanes to 4. solver_a, solver_c and solver_d all accept
-        // LinearFoldE (inv_de::detail::solve), and p100b reaches it through
-        // p97::supported(pz,hub,/*ef=*/true), but two lanes could not reach any of
-        // them. Lanes 0 and 1 are unchanged.
-        switch (lane_key & 3u) {
+        // Lanes 0-3 unchanged; lanes 4-7 wire v1.4 LFE repair beam, surrogate-off repair,
+        // and coupled EF/LF CEGAR SAT / rival-cut LNS.
+        switch (lane_key & 7u) {
             case 0: run_pair(ef_construct::solve_ef_construct, "efc_init", ef_polish::solve_ef_fast_polish, "ef_fast_init"); break;
             case 1: run_pair(ef_polish::solve_ef_fast_polish, "ef_fast_init", cegar_lns::solve_motif_cegar, "cegar_init"); break;
             case 2: run_pair(inv_c::solve_solver_c_full, "invc_init", p100b::solve_p100b, "p100b_init"); break;
-            default: run_pair(inv_de::solve_solver_d_full, "invd_init", inv_ab::solve_solver_a_factors, "inva_init"); break;
+            case 3: run_pair(inv_de::solve_solver_d_full, "invd_init", inv_ab::solve_solver_a_factors, "inva_init"); break;
+            case 4: run_pair(solve_lfe_repair_beam_adapter, "lfe_beam_init", cegar_lns::solve_ef_cegar_sat, "ef_sat_init"); break;
+            case 5: run_pair(solve_lfe_surr_off_adapter, "lfe_soff_init", coupled_cp::solve_lns_rival_cuts, "lns_cp_init"); break;
+            case 6: run_pair(solve_lfe_repair_beam_adapter, "lfe_beam_init", p100b::solve_p100b, "p100b_init"); break;
+            default: run_pair(cegar_lns::solve_ef_cegar_sat, "ef_sat_init", solve_lfe_surr_off_adapter, "lfe_soff_init"); break;
         }
 #endif
         return;

@@ -24,9 +24,9 @@ from pathlib import Path
 from typing import List, Optional
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_INV_WORK = "/home/rhiju/src/autokit/evolved_kits/inv_rna/external/work"
-DEFAULT_P99 = "/home/rhiju/src/autokit_repro/runs/p99/best.py"
-DEFAULT_P100B = "/home/rhiju/src/autokit_repro/runs/p100b/best.py"
+DEFAULT_INV_WORK = os.path.expanduser("~/src/autokit/evolved_kits/inv_rna/external/work")
+DEFAULT_P99 = os.path.expanduser("~/src/autokit_repro/runs/p99/best.py")
+DEFAULT_P100B = os.path.expanduser("~/src/autokit_repro/runs/p100b/best.py")
 
 
 def parse_constraints_to_inv_rules(row: dict) -> Optional[dict]:
@@ -153,7 +153,7 @@ def _register_extra_solver(solver_name: str, runner_mod) -> Optional[str]:
         os.environ.get(f"AUTOKIT_{solver_name.upper()}", ""),
         os.path.join(repro_dir, solver_name, "best.py") if repro_dir else "",
         str(HERE / "repro_raw" / solver_name / "best.py"),
-        f"/home/rhiju/src/autokit_repro/runs/{solver_name}/best.py",
+        os.path.expanduser(f"~/src/autokit_repro/runs/{solver_name}/best.py"),
     ]
     path = next((c for c in cands if c and os.path.isfile(c)), None)
     if not path:

@@ -1,263 +1,11 @@
 #pragma once
 
-#include "solver_mfe.hpp"
+#include "solver_coupled_cp.hpp"
 
 namespace rnanvil::cegar_lns {
 
-using Indices = std::vector<int>;
-using State = u1::PolisherState;
-
-// The left endpoint names a unit. A half lock restricts the *word*, so
-// G:* and U:* can still change their partner and hence their quota class.
-struct Word {
-    char a, b;
-    int kind;
-};
-
-struct Unit {
-    int i, j, size = 0;
-    Word words[6]{};
-
-    Unit(const Puzzle& p, int left, int right) : i(left), j(right) {
-        for (int k = 0; k < (j < 0 ? 4 : 6); ++k) {
-            char a = j < 0 ? code_base(k) : "GCAUGU"[k];
-            char b = j < 0 ? 0 : "CGUAUG"[k];
-            if (p.locked[i] && a != p.begin_seq[i]) continue;
-            if (j >= 0 && p.locked[j] && b != p.begin_seq[j]) continue;
-            words[size++] = {a, b, j < 0 ? -1 : k / 2};
-        }
-    }
-    void put(std::string& s, const Word& w) const {
-        s[i] = w.a;
-        if (j >= 0) s[j] = w.b;
-    }
-    Word read(const std::string& s) const {
-        return {s[i], j < 0 ? char(0) : s[j], j < 0 ? -1 : pair_kind(s[i], s[j])};
-    }
-};
-
-struct Cut {
-    Indices pt;
-    std::vector<short> pt1;
-    std::vector<std::pair<int,int>> extra;
-    std::vector<char> support;
-    double bonus = 0;
-
-    // A changed branch affects its own loop and the loop containing it.
-    // Include the entire boundary of each such loop (including dangles).
-    // Other loops cancel in the energy difference.
-    void mark(const Indices& a, const Indices& b) {
-        int n = int(a.size());
-        Indices owner(n), stack{n};
-        std::vector<char> changed(n + 1);
-        for (int i = 0; i < n; ++i) {
-            if (a[i] >= 0 && a[i] < i) stack.pop_back();
-            owner[i] = stack.back();
-            if (a[i] > i) {
-                if (a[i] != b[i]) changed[i] = changed[owner[i]] = 1;
-                stack.push_back(i);
-            }
-        }
-        for (int i = 0; i < n; ++i)
-            if (changed[owner[i]] || (a[i] >= 0 && changed[std::min(i,a[i])]))
-                support[i] = 1;
-    }
-};
-
-struct Search {
-    const Puzzle& p;
-    const TargetGraph& g;
-    EngineHub& hub;
-    double deadline;
-    std::atomic<bool>& stop;
-    SolveOutcome& out;
-    std::mt19937_64 rng;
-    u1::ExactQuota quota;
-    std::vector<LoopMotif> motifs;
-    std::vector<Indices> touching;
-    std::vector<double> need, donor;
-    u1::SingleVContext ctx;
-    std::vector<Unit> units;
-    Indices index;
-    std::deque<Cut> cuts;
-    std::vector<State> elite;
-    std::unordered_set<std::string> seen;
-    double target_bonus;
-
-    Search(const Puzzle& puzzle, const TargetGraph& graph, EngineHub& engine, double end,
-           std::atomic<bool>& flag, SolveOutcome& result, uint64_t seed)
-        : p(puzzle), g(graph), hub(engine), deadline(end), stop(flag), out(result), rng(seed),
-          quota(u1::ExactQuota::build(p,g)), motifs(build_loop_motifs(p,g)), touching(p.n),
-          ctx(p,g,quota,motifs,touching,need,donor,hub,p.folder=="Vienna",stop,&out.evals,
-              p.folder=="Vienna" ? u1::ENG_V1 : p.folder=="Vienna2" ? u1::ENG_V2 : u1::ENG_EF,true),
-          index(p.n), target_bonus(ctx.is_ef ? 0 : state_bonus_mag(g.pt0,p.states[0])) {
-        build_pair_leverage(p,g,need,donor);
-        for (int i = 0; i < p.n; ++i) {
-            int j = g.pt0[i];
-            if (j >= 0 && j < i) continue;
-            index[i] = int(units.size());
-            if (j >= 0) index[j] = index[i];
-            units.emplace_back(p,i,j);
-        }
-        for (int k = 0; k < int(motifs.size()); ++k) {
-            const auto& m = motifs[k];
-            for (int i : {m.i,m.j,m.p,m.q}) if (i >= 0) touching[i].push_back(k);
-            for (int i : m.loop_pos) touching[i].push_back(k);
-            for (int i : m.child_lefts) {
-                touching[i].push_back(k);
-                touching[g.pt0[i]].push_back(k);
-            }
-        }
-    }
-
-    bool done() const { return stop.load() || now_sec() >= deadline; }
-
-    // EF target_score uses a bounded internal-loop table. A splice
-    // can expose a long single-child loop absent from either input.
-    static bool ef_loops_fit(const Indices& pt) {
-        for (int i = 0; i < int(pt.size()); ++i) if (pt[i] > i) {
-            int children = 0, gap = 0;
-            for (int k = i+1; k < pt[i]; ++k) {
-                if (pt[k] < 0) ++gap;
-                else { ++children; k = pt[k]; }
-            }
-            if (children == 1 && gap > 30) return false;
-        }
-        return true;
-    }
-
-    void add_cut(const Indices& pt) {
-        if (pt == g.pt0 || (ctx.is_ef && !ef_loops_fit(pt))) return;
-        for (const auto& r : cuts) if (pt == r.pt) return;
-        if (cuts.size() == 64) cuts.pop_back();
-        cuts.emplace_front();
-        auto& r = cuts.front();
-        r.pt = pt;
-        r.support.resize(p.n);
-        r.mark(pt,g.pt0);
-        r.mark(g.pt0,pt);
-        if (!ctx.is_ef) {
-            Vienna1Engine::pt0_to_pt1(pt,r.pt1);
-            r.bonus = state_bonus_mag(pt,p.states[0]);
-        }
-        for (int i = 0; i < p.n; ++i)
-            if (pt[i] > i && pt[i] != g.pt0[i]) r.extra.emplace_back(i,pt[i]);
-    }
-
-    // Split disjoint changes at common enclosing pairs and at gaps between
-    // non-overlapping intervals. Each splice is itself a nested structure.
-    void learn(const Indices& pt) {
-        Indices owners{p.n}, last(p.n + 1,-1), group(p.n + 1);
-        std::vector<Indices> clusters;
-        for (int i = 0; i < p.n; ++i) {
-            int a = g.pt0[i], b = pt[i];
-            if (a == b) {
-                if (a > i) owners.push_back(i);
-                else if (a >= 0) owners.pop_back();
-                continue;
-            }
-            int u = owners.back();
-            if (i > last[u]) {
-                group[u] = int(clusters.size());
-                clusters.emplace_back();
-            }
-            last[u] = std::max({last[u],a,b});
-            clusters[group[u]].push_back(i);
-        }
-        if (clusters.size() > 1) for (const auto& c : clusters) {
-            auto local = g.pt0;
-            for (int i : c) local[i] = pt[i];
-            add_cut(local);
-        }
-        add_cut(pt);
-    }
-
-    double energy(const std::string& s, Cut* r = nullptr) {
-        const auto& pt = r ? r->pt : g.pt0;
-        if (ctx.is_ef) return -hub.ef.target_score_ws(s,pt,ctx.ef_x,ctx.ef_tid);
-        if (!(ctx.is_v1 ? hub.v1.has_energy_pt() : hub.v2.has_energy_pt()))
-            return hub.state_energy(p,s,0,r ? brackets_from_pt(pt) : p.states[0].target);
-        if (!r) Vienna1Engine::encode_seq(s,ctx.S,ctx.S1);
-        return ctx.energy_cc(s,r ? r->pt1.data() : ctx.target_pt1.data()) * .01
-               - (r ? r->bonus : target_bonus);
-    }
-
-    // Target pairs are canonical by construction. A single broken extra
-    // pair discharges the cut without an energy call. Encode once per batch.
-    bool passes(const std::string& s, const std::vector<Cut*>& bank, double limit,
-                double& worst) {
-        double et = 0;
-        bool encoded = false;
-        for (Cut* r : bank) {
-            bool broken = false;
-            for (auto [a,b] : r->extra)
-                if (!is_canonical(s[a],s[b])) { broken = true; break; }
-            if (broken) continue;
-            if (!encoded) { et = energy(s); encoded = true; }
-            double gap = et - energy(s,r);
-            if (gap >= limit) return false;
-            worst = std::max(worst,gap);
-        }
-        return true;
-    }
-
-    bool legal(const std::string& s) const {
-        if (int(s.size()) != p.n) return false;
-        for (int i = 0; i < p.n; ++i)
-            if (base_code(s[i]) < 0 || (p.locked[i] && s[i] != p.begin_seq[i])) return false;
-        return quota.total_viol(p,g,s) == 0;
-    }
-
-    void evaluate(const std::string& s, const char* stage) {
-        if (!legal(s) || done() || !seen.insert(s).second) return;
-        if (seen.size() > 32768) seen.clear();
-        auto ev = hub.evaluate(p,s,false,&ctx.vws);
-        ++out.evals;
-        if (ev.bp == 0) {
-            ev = hub.evaluate(p,s,true,&ctx.vws);
-            ++out.evals;
-        }
-        bool solved = ev.solved && ev.bp == 0;
-        if (solved || out.seq.empty() || ev.bp < out.bp || (ev.bp == out.bp && ev.gap < out.gap)) {
-            out.seq = s;
-            out.bp = ev.bp;
-            out.gap = ev.gap;
-            out.reasons = ev.reasons;
-            out.stage = stage;
-            out.solved = solved;
-        }
-        if (solved) { stop.store(true); return; }
-        if (ev.preds.empty() || int(ev.preds[0].size()) != p.n || !ev.bp) return;
-        State st;
-        st.seq = s;
-        st.pred = ev.preds[0];
-        st.pred_pt = pair_table(st.pred);
-        st.bp = ev.bp;
-        st.gap = ev.gap;
-        st.tviol = 0;
-        st.et = ev.e_targets[0];
-        learn(st.pred_pt);
-        auto it = elite.begin();
-        while (it != elite.end() && ctx.better(*it,st)) ++it;
-        elite.insert(it,std::move(st));
-        if (elite.size() > 20) elite.pop_back();
-    }
-
-    // A preceding member of the same batch may have added a new cut.
-    void rescreen(const std::string& s, const Indices& active, double limit, const char* stage) {
-        std::vector<Cut*> bank;
-        for (auto& r : cuts) {
-            for (int id : active) {
-                const auto& u = units[id];
-                if (r.support[u.i] || (u.j >= 0 && r.support[u.j])) {
-                    bank.push_back(&r);
-                    break;
-                }
-            }
-        }
-        double gap = -.5;
-        if (passes(s,bank,limit,gap)) evaluate(s,stage);
-    }
+struct Search : RivalSearch {
+    using RivalSearch::RivalSearch;
 
     Indices window(const State& parent, int focus, int mode);
     void clamp_hairpin(const State& parent, const LoopMotif& m, const char* stage);
@@ -668,7 +416,8 @@ inline void Search::run(bool p99, const std::vector<std::string>& init, bool pol
         else evaluate(u1::repair_seed_to_feasible(s,ctx,0,rng,false),first);
     };
     for (const auto& s : init) start(s);
-    if (elite.empty() && (!polish_only || init.empty())) start(p.begin_seq);
+    if (elite.empty() && (!polish_only || init.empty()) && (p.n<=250 || legal(p.begin_seq)))
+        start(p.begin_seq);
     auto opening = [&]() {
         const auto* table = ctx.is_ef ? nullptr : ctx.is_v1 ? hub.v1.stack_table : hub.v2.stack_table;
         start(make_quota_opening(p,g,rng,int(rng()%8),table));
@@ -679,6 +428,9 @@ inline void Search::run(bool p99, const std::vector<std::string>& init, bool pol
     bool mutable_unit = false;
     for (const auto& u : units) if (u.size > 1) mutable_unit = true;
     if (!mutable_unit) return;
+
+    coupled_cp::rounds(*this,p99 ? coupled_cp::Mode::P99 : coupled_cp::Mode::Motif,
+                       now_sec()+.45*(deadline-now_sec()));
 
     // P99 shares U1's quota-exact near-miss sweeps. U1 has its own clock
     // origin. Only pass a short time slice and recertify through the hub.
@@ -780,6 +532,14 @@ inline void solve_p99_cegar(const Puzzle& pz, const TargetGraph& g, EngineHub& h
                             const std::vector<std::string>& init_seqs = {},
                             bool polish_only = false) {
     solve(pz,g,hub,deadline,stop_flag,worker_id,seed,out,init_seqs,polish_only,true);
+}
+
+inline void solve_ef_cegar_sat(const Puzzle& p, const TargetGraph& g, EngineHub& hub,
+                               double deadline, std::atomic<bool>& stop, int worker, int seed,
+                               SolveOutcome& out, const std::vector<std::string>& init = {},
+                               bool polish_only = false) {
+    if (p.folder=="EternaFold" || p.folder=="LinearFoldE")
+        coupled_cp::solve_lns_rival_cuts(p,g,hub,deadline,stop,worker,seed,out,init,polish_only);
 }
 
 } // namespace rnanvil::cegar_lns

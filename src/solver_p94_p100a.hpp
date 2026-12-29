@@ -2,6 +2,10 @@
 #include "solver_p97.hpp"
 
 namespace rnanvil::p94_100a {
+inline bool lowgc_eligible(const Puzzle& pz) {
+    return pz.con.max_gc >= 0 && pz.con.max_gc <= 40 && pz.con.max_gc < pz.n/6;
+}
+
 namespace detail {
 using namespace vquota;
 using Ids = vector<int>;
@@ -31,6 +35,7 @@ struct Common : Context {
 struct LowGC : Common {
     using Common::Common;
     Point best;
+    const bool broad = p.con.max_gc >= 2 && p.con.max_gc <= 40;
     std::map<string,string> caps;
 
     bool test(const string& s, const char* stage = "aulow_repair") {
@@ -114,6 +119,15 @@ struct LowGC : Common {
             if (!closing(i)) interior.emplace_back(-donor[i]+rand01(),i);
             else clamps.emplace_back(-need[i] - 3*(g.pt0[i]-i == 4) + .4*rand01(),i);
         }
+        if (broad) {
+            Mask junction(p.n);
+            for (auto [i,j] : g.pairs_0) if (g.children[i+1].size() > 1) {
+                junction[i] = 1;
+                for (int child : g.children[i+1]) junction[child] = 1;
+            }
+            for (auto& [risk,i] : clamps)
+                risk -= 6*junction[i] + 8.0/g.stems[g.pair_to_stem[i]].pairs.size();
+        }
         std::sort(interior.begin(),interior.end());
         std::sort(clamps.begin(),clamps.end());
         auto place = [&](int i, int kind) {
@@ -124,11 +138,16 @@ struct LowGC : Common {
             }
         };
         for (auto [w,i] : interior) if (c[2] < qb.lo[2]) place(i,2);
+        if (broad) for (auto it=clamps.rbegin(); it!=clamps.rend() && c[2]<qb.lo[2]; ++it)
+            place(it->second,2);
         // Preserve the pure AU attempts before trying scarce end clamps.
         int want = qb.lo[0];
-        if (attempt >= 6 && p.con.max_gc >= 0)
+        if (broad && attempt!=1)
+            want = std::max(want,qb.hi[0]*(4-attempt%3)/4);
+        else if (attempt >= 6 && p.con.max_gc >= 0)
             want = std::max(want,(attempt-5)*std::max(1,qb.hi[0]-2)/4);
         for (auto [w,i] : clamps) if (c[0] < want) place(i,0);
+        if (broad) for (auto [w,i] : interior) if (c[0] < want) place(i,0);
         if (qb.pair_viol(c.data())) return;
         for (const auto& h : g.stems) {
             auto [i,j] = h.pairs.back();
@@ -169,7 +188,7 @@ struct LowGC : Common {
                     string y = x.s;
                     if (!put(y,i,c)) continue;
                     if (gc < qb.hi[0]) rank(y);
-                    else for (int j : pairs) if (code(x.s,j)/2 == 0) {
+                    else for (int j : pairs) if (!done() && code(x.s,j)/2 == 0) {
                         string z = y;
                         if (put(z,j,code(x.s,i))) rank(z);
                     }
@@ -195,6 +214,13 @@ struct LowGC : Common {
             if (done()) return false;
             string y = x.s;
             int a = code(y,i);
+            if (broad) {
+                for (int c : domain[i]) {
+                    y = x.s;
+                    if (c != a && put(y,i,c) && test(y)) return true;
+                }
+                continue;
+            }
             if (a/2 == 1 && put(y,i,a^1) && test(y)) return true;
         }
         for (int i : loop) {
@@ -247,7 +273,7 @@ struct LowGC : Common {
                 open(t);
             }
         }
-        for (int r = 0; r < 12 && !done() && best.bp <= 30; ++r)
+        for (int r = 0; r < 12 && !done() && !best.s.empty() && (broad || best.bp <= 30); ++r)
             if (!repair(best)) break;
     }
 };

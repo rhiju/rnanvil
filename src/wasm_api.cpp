@@ -9,6 +9,7 @@
 #include "puzzle.hpp"
 #include "solver_mfe.hpp"
 #include "solver_omni.hpp"
+#include "seed_pool.hpp"
 #include "solver_openings.hpp"
 #include "solver_tk.hpp"
 #include "validator.hpp"
@@ -50,7 +51,15 @@ EM_JS(void, js_rnanvil_progress, (int evals, int best_bp, double best_gap, doubl
     }
 });
 
+// Keep a bounded sample without re-entering the folding engine from a callback.
+static seed_pool::Seeds* wave_sample = nullptr;
+
 extern "C" void rnanvil_wasm_progress(int evals, int best_bp, double best_gap, double elapsed_s, const char* stage, const char* best_seq) {
+    if (wave_sample && best_seq && *best_seq &&
+        std::find(wave_sample->begin(),wave_sample->end(),best_seq) == wave_sample->end()) {
+        if (wave_sample->size() == 12) wave_sample->erase(wave_sample->begin());
+        wave_sample->emplace_back(best_seq);
+    }
     js_rnanvil_progress(evals, best_bp, best_gap, elapsed_s, stage ? stage : "", best_seq ? best_seq : "");
 }
 #endif
@@ -172,7 +181,7 @@ EMSCRIPTEN_KEEPALIVE
 const char* rnanvil_info_json() {
     ensure_init();
     std::ostringstream oss;
-    oss << "{\"version\":\"rnanvil-wasm-2.4.0-v1.3-omni\",\"ef_adjoint\":"
+    oss << "{\"version\":\"rnanvil-wasm-2.5.0-v1.4-omni\",\"ef_adjoint\":"
         << (g_hub.ef.loaded ? "true" : "false") << ",\"engines\":[";
     std::vector<std::string> engs;
     if (g_hub.v1.available) engs.push_back("Vienna");
@@ -284,4 +293,117 @@ const char* rnanvil_solve_json(const char* puzzle_json, double seconds, int seed
     return g_last_json.c_str();
 }
 
+#ifdef __EMSCRIPTEN__
+EMSCRIPTEN_KEEPALIVE
+#endif
+const char* rnanvil_solve_v2_json(const char* puzzle_json, const char* opts_json) {
+    ensure_init();
+    double start = now_sec();
+    Puzzle pz = parse_puzzle_json(puzzle_json);
+    Json opts;
+    SolveOutcome best;
+    seed_pool::ClassifiedSeedPool pool;
+    EvalResult er;
+    try {
+        opts = parse_json(opts_json && *opts_json ? opts_json : "{}");
+    } catch (const std::exception&) {
+        opts = Json{};
+    }
+    const bool polish = opts.get("polish_only").b;
+    const bool finish = !opts.get("run_finishers").is_bool() || opts.get("run_finishers").b;
+    const int waves = std::clamp(opts.get_int("relay_waves",1),1,4);
+    const int worker = std::clamp(opts.get_int("worker_id"),0,15);
+    const double deadline = start + std::clamp(opts.get_num("seconds",15),0.5,600.0);
+    seed_pool::Seeds init;
+    auto add = [&](const std::string& raw) {
+        if (raw.find_first_not_of("ACGUTacgut \r\n\t") != std::string::npos) return;
+        std::string s = clean_seq(raw.c_str());
+        if (init.size() < 12 && !s.empty() && int(s.size()) == pz.n &&
+            s.find('N') == std::string::npos && std::find(init.begin(),init.end(),s) == init.end())
+            init.push_back(s);
+    };
+    for (const auto& s : opts.get("init_seqs").arr) add(s.str);
+    for (const auto& s : seed_pool::pool_from_json_seeds(opts.get("pool"))) add(s);
+
+    if (!pz.valid) {
+        best.stage = "invalid_puzzle";
+        er.reasons = {pz.err};
+    } else if (!g_hub.supports(pz)) {
+        best.stage = "unsupported_engine";
+        er.reasons = {"engine unavailable: " + pz.folder};
+    } else if (!opts.is_obj() || (polish && init.empty())) {
+        best.stage = "invalid_options";
+        er.reasons = {opts.is_obj() ? "polish_only requires a valid starting sequence" : "invalid options"};
+    } else {
+        reset_wasm_progress();
+        auto g = TargetGraph::build(pz);
+        for (const auto& seq : init) {
+            if (now_sec() >= deadline) break;
+            seed_pool::consider(pz,g_hub,pool,seq,"init",best,deadline);
+        }
+        for (int wave = 0; wave < waves && !best.solved; ++wave) {
+            double now = now_sec();
+            if (now >= deadline) break;
+            const bool last = wave+1 == waves;
+            double end = last ? deadline : now + (deadline-now)/(waves-wave);
+            bool chain = last && finish && pz.folder != "EternaFoldThreshknot";
+            double search_end = now + (end-now)*(chain ? 0.65 : 0.96);
+            seed_pool::Seeds sample;
+#ifdef __EMSCRIPTEN__
+            wave_sample = &sample;
+#endif
+            int seed = int(unsigned(opts.get_int("seed")) + wave);
+            std::atomic<bool> stop(false);
+            SolveOutcome trial;
+            if (!polish) {
+                solve_omni_worker(pz,g,g_hub,search_end,stop,worker,seed,trial,init,false);
+            } else if (pz.states.size() > 1) {
+                switch_polish::solve_switch_polish_p4(pz,g,g_hub,search_end,stop,worker,seed,trial,init,true);
+            } else if (pz.folder == "LinearFoldE") {
+                lfe_omni::solve_lfe_omni(pz,g,g_hub,search_end,stop,worker,seed,trial,init,true);
+            } else if (pz.folder == "EternaFoldThreshknot") {
+                best.stage = "polish_only_unsupported";
+            } else {
+                // Multi-seed u1 repair is enabled only on lane zero.
+                solve_mfe_worker(pz,g,g_hub,search_end,stop,0,seed,trial,init,true);
+            }
+#ifdef __EMSCRIPTEN__
+            wave_sample = nullptr;
+#endif
+            best.evals += trial.evals;
+            if (now_sec() < deadline || best.seq.empty() || trial.solved)
+                seed_pool::consider(pz,g_hub,pool,trial.seq,trial.stage,best,end);
+            double sample_end = now + (end-now)*(chain ? 0.72 : 0.99);
+            for (auto it = sample.rbegin(); it != sample.rend(); ++it) {
+                if (now_sec() >= sample_end || best.solved) break;
+                if (*it != trial.seq)
+                    seed_pool::consider(pz,g_hub,pool,*it,"relay",best,sample_end);
+            }
+            if (chain && !best.solved)
+                seed_pool::run_ordered_finishers(pz,g,g_hub,pool,end,stop,seed,best);
+            init = pool.seeds();
+        }
+        if (!best.seq.empty()) {
+            // Every candidate, including the winner, was certified by consider().
+            er = pool.best_eval;
+        } else {
+            best.stage = "no_candidate";
+            er.reasons = {"no candidate returned"};
+        }
+    }
+    std::ostringstream os;
+    os << "{\"puzzle_id\":" << jstr(pz.id) << ",\"title\":" << jstr(pz.title)
+       << ",\"folder\":" << jstr(pz.folder) << ",\"length\":" << pz.n
+       << ",\"states\":" << pz.states.size() << ",\"solved\":" << (er.solved ? "true" : "false")
+       << ",\"bp\":" << er.bp << ",\"gap\":" << er.gap << ",\"evals\":" << best.evals
+       << ",\"elapsed_s\":" << now_sec()-start << ",\"stage\":" << jstr(best.stage)
+       << ",\"sequence\":" << jstr(best.seq) << ",\"pool\":" << seed_pool::pool_to_json(pool)
+       << ",\"finishers\":[";
+    for (size_t i = 0; i < pool.finishers.size(); ++i)
+        os << (i ? "," : "") << jstr(pool.finishers[i]);
+    os << "],";
+    append_eval_fields(os,pz,best.seq,er);
+    g_last_json = os.str()+"}";
+    return g_last_json.c_str();
+}
 }  // extern "C"

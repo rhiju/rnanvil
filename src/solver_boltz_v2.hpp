@@ -16,11 +16,29 @@ struct Search : Context {
     vector<State> starts;
     std::unordered_set<string> downgraded;
 
+    bool use_pf = p.n<=420 && p.states[0].type=="single" &&
+                  p.states[0].site_raw.empty() && hub.v2.has_partition();
+
     bool diagnose(State& x) {
         if (!x.defect.empty()) return true;
         Ensemble ens;
-        if (done() || !hub.v2.partition(x.seq,x.mfe,ens)) return false;
-        x.summarize(g,ens,x.target);
+        if (done()) return false;
+        if (use_pf && hub.v2.partition(x.seq,x.mfe,ens)) {
+            x.summarize(g,ens,x.target);
+            return true;
+        }
+        // Use the site-aware hub prediction as a point distribution.
+        use_pf=false;
+        x.comp.assign(p.n,-1);
+        x.defect.assign(p.n,0);
+        x.ned=0;
+        for (int i=0;i<p.n;++i) if (x.pt[i]!=g.pt0[i]) {
+            x.comp[i]=x.pt[i];
+            x.defect[i]=1;
+            x.ned+=1.;
+        }
+        x.ned/=p.n;
+        x.p_comp=x.defect;
         return true;
     }
 
@@ -43,7 +61,7 @@ struct Search : Context {
             if (s==x.seq || visited.count(s)) return;
             int v = violations(s);
             if (v>=x.violations) return;
-            double loss = hub.v2.energy(s,p.states[0].target)-x.target;
+            double loss = hub.state_energy(p,s,0,p.states[0].target)-x.target;
             // Tightened counts can double-count a missing pair. Prefer
             // paying down the deficit directly over moving excess from
             // one kind to another. Keep indirect routes for half-locks.
@@ -99,9 +117,9 @@ struct Search : Context {
         for (int i=0; i<p.n; ++i) if (x.pt[i]>i) predicted_pairs.emplace_back(i,x.pt[i]);
         auto offer = [&](const string& s) {
             if (s==x.seq || visited.count(s) || violations(s)>x.violations) return;
-            double et = hub.v2.energy(s,p.states[0].target);
+            double et = hub.state_energy(p,s,0,p.states[0].target);
             double gp = all_target_pairs_canonical(s, predicted_pairs) ?
-                et-hub.v2.energy(s,x.pred) : -1.;
+                et-hub.state_energy(p,s,0,x.pred) : -1.;
             ranked.emplace_back(gp+.05*(et-x.target),s);
         };
         for (int i=0; i<p.n; ++i) {
@@ -306,8 +324,8 @@ struct Search : Context {
                     break;
                 }
             }
-            double et=hub.v2.energy(s,p.states[0].target);
-            double bound=compatible ? et-hub.v2.energy(s,x.pred) : -1.;
+            double et=hub.state_energy(p,s,0,p.states[0].target);
+            double bound=compatible ? et-hub.state_energy(p,s,0,x.pred) : -1.;
             double score=std::max(-1.,bound)+.25*(et-x.target)+.15*random();
             if (score<best) { best=score; choice=std::move(s); }
         }
@@ -316,7 +334,7 @@ struct Search : Context {
 
     void walk(State cur) {
         if (!diagnose(cur)) return;
-        double temp=.04;
+        double temp=use_pf?.04:.9;
         int stale=0;
         const int steps=p.n<=150 ? 120 : p.n<=300 ? 50 : 25;
         for (int step=0; step<steps && stale<35 && !done(); ++step) {
@@ -334,15 +352,17 @@ struct Search : Context {
             }
             remember(y);
             if (!diagnose(y)) continue;
-            double delta=objective(y)-objective(cur)+.012*(distance_to_quota(s)-distance_to_quota(cur.seq));
+            double delta=use_pf ? objective(y)-objective(cur)+
+                .012*(distance_to_quota(s)-distance_to_quota(cur.seq))
+                : 1.5*(y.bp-cur.bp)+y.gap-cur.gap;
             if (delta<0 || std::tie(y.bp,y.gap)<std::tie(cur.bp,cur.gap)) {
                 cur=std::move(y);
                 stale=0;
             } else {
-                if (random()<std::exp(-delta/std::max(.002,temp))) cur=std::move(y);
+                if (random()<std::exp(-delta/std::max(use_pf?.002:.1,temp))) cur=std::move(y);
                 ++stale;
             }
-            temp*=.985;
+            temp*=use_pf?.985:.99;
         }
     }
 
@@ -395,7 +415,9 @@ inline void solve_boltz_v2(const Puzzle& pz, const TargetGraph& g, EngineHub& hu
                            const std::vector<std::string>& init_seqs = {},
                            bool polish_only = false) {
     if (stop_flag.load() || now_sec()>=deadline || !eligible(pz,g) || pz.folder!="Vienna2" ||
-        pz.states[0].type!="single" || !hub.v2.has_partition()) return;
+        out.solved || !hub.supports(pz) ||
+        (pz.states[0].type!="single" && pz.states[0].type!="aptamer") ||
+        (pz.states[0].uses_loop_site() && !hub.v2.site_available)) return;
     Search search(pz,g,hub,deadline,stop_flag,out,uint64_t(seed)+17ULL*worker_id);
     search.run(init_seqs,polish_only);
 }

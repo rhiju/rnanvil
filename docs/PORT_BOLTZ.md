@@ -105,7 +105,7 @@ g++ -O3 -std=c++17 -mavx2 -mfma -fopenmp -Isrc -Isrc/efadj tests/bench_boltz.cpp
 /tmp/bench_boltz --self-test
 g++ -O3 -std=c++17 -Isrc -Isrc/efadj tests/test_ensemble.cpp -ldl -o /tmp/test_ensemble
 /tmp/test_ensemble engines/libRNA_eterna.so "$RNANVIL_LIBV2" engines/libRNA_pf249.so
-em=/home/rhiju/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
+em=$HOME/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
 for v in 1 2; do
     echo "#include \"solver_boltz_v$v.hpp\"" | "$em" -std=c++17 -Isrc -Isrc/efadj -DRNANVIL_WASM_V$v -x c++ -fsyntax-only -
 done

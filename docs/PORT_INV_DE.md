@@ -119,7 +119,7 @@ g++ -O3 -std=c++17 -fopenmp -Isrc -Isrc/efadj -mavx2 -mfma \
     -o /tmp/rnanvil_v11_base_invde src/main.cpp -ldl -lpthread -lm -fopenmp
 test "$(objdump -d /tmp/rnanvil_v11_base_invde | grep -c zmm || true)" -eq 0
 g++ -O3 -std=c++17 -mavx2 -mfma -fopenmp -Isrc -Isrc/efadj tests/bench_inv_de.cpp -ldl -o /tmp/bench_inv_de
-em=/home/rhiju/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
+em=$HOME/src/eterna_hard_setup/rnanvil/work/emsdk/upstream/emscripten/em++
 for v in V1 V2; do echo "$v"; echo '#include "solver_inv_de.hpp"' | "$em" -std=c++17 -Isrc -Isrc/efadj -DRNANVIL_WASM_$v -x c++ -fsyntax-only - || exit 1; done
 ```
 

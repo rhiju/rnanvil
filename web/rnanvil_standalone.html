@@ -2658,18 +2658,45 @@ window.RNANVIL_LIB = {
     return libDefsPromise;
   }
 
+  // The index is built id-ascending (build_library.py sorts by int(puzzle_id)),
+  // so an exact id can be found by bisection without scanning.
+  function libFindExactId(idx, idStr) {
+    const target = Number(idStr);
+    if (!Number.isFinite(target)) return -1;
+    let lo = 0, hi = idx.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1, v = Number(idx[mid][0]);
+      if (v === target) return mid;
+      if (v < target) lo = mid + 1; else hi = mid - 1;
+    }
+    return -1;
+  }
+
+  // Scan newest first. The index is id-ascending and the scan stops at
+  // LIB_MAX_ROWS, so going forwards filled the results with puzzles from 2013
+  // and nothing recent was ever reachable for a common search term.
   function libSearch(q, idx) {
     const s = q.trim().toLowerCase();
     if (!s) return [];
     const digits = /^\d+$/.test(s);
     const out = [];
-    for (let i = 0; i < idx.length; i++) {
+    for (let i = idx.length - 1; i >= 0; i--) {
       const r = idx[i];
       let hit = false;
       if (digits) hit = String(r[0]).startsWith(s);
       else hit = String(r[1]).toLowerCase().includes(s) || String(r[2]).toLowerCase().includes(s);
       if (hit) out.push(i);
       if (out.length > LIB_MAX_ROWS + 1) break;
+    }
+    // A full puzzle id must always come first and must never be lost to the row
+    // cap, however many newer ids happen to share it as a prefix.
+    if (digits) {
+      const exact = libFindExactId(idx, s);
+      if (exact >= 0) {
+        const at = out.indexOf(exact);
+        if (at >= 0) out.splice(at, 1);
+        out.unshift(exact);
+      }
     }
     return out;
   }

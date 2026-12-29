@@ -107,6 +107,8 @@ def build(csv_paths: list[Path], out_path: Path) -> None:
                     continue
                 seen[pid] = {k: (row.get(k) or "").strip() for k in DEF_FIELDS}
 
+    # Ascending by id. app.js depends on this: it scans the index backwards so
+    # search shows the most recent puzzles first, and bisects it for an exact id.
     recs = sorted(seen.values(), key=lambda r: int(r["puzzle_id"]))
     if not recs:
         raise SystemExit("No usable rows found - check the CSV has puzzle_id and structure columns.")

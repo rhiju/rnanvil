@@ -6,6 +6,10 @@
 #
 # --permissive-only builds ONLY rnanvil.{js,wasm} with EternaFold + EternaFoldThreshknot + LinearFoldE
 # (omitting ViennaRNA 1.8.5 and ViennaRNA 2.4.9).
+#   NOTE: this omits ViennaRNA but STILL SHIPS LinearFoldE, which carries its own
+#   non-fee license terms -- it is not a "no third-party terms" build. It also leaves
+#   any existing rnanvil_v2.{js,wasm} and rnanvil_standalone.html untouched, so do not
+#   publish a stale output directory as if it were a cleared subset.
 # --v2-only        builds ONLY rnanvil_v2.{js,wasm}, leaving rnanvil.{js,wasm} untouched.
 #
 # Locates upstream C/C++ sources from $RNANVIL_WASM_SRC_DIR, ~/src/{autokit_switch/third_party,eterna_engines},
@@ -100,6 +104,7 @@ if [ "$PERMISSIVE_ONLY" -eq 0 ]; then
   # Minimal wasm32 config.h for ViennaRNA 1.8.5
   if [ ! -f "$V1_SRC/config.h" ]; then
     cat > "$V1_SRC/config.h" <<'EOF'
+#define HAVE_ERAND48 1
 #define HAVE_STRDUP 1
 #define HAVE_STRSTR 1
 #define HAVE_STDLIB_H 1
@@ -115,7 +120,7 @@ EOF
   echo "[build] Compiling patched ViennaRNA 1.8.5 core..."
   # Fix NULL -> 0 in EternaJS patch for strict Clang 20+ int-conversion checks
   sed -i 's/binding_site_bonus = NULL;/binding_site_bonus = 0;/g' "$V1_SRC/lib/fold.c"
-  for cfile in fold.c part_func.c params.c energy_par.c utils.c fold_vars.c read_epars.c; do
+  for cfile in fold.c inverse.c part_func.c params.c energy_par.c utils.c fold_vars.c read_epars.c; do
     obj="$BUILD_TMP/v1_${cfile%.c}.o"
     emcc -O3 -w -fcommon -fgnu89-inline -std=gnu89 -Wno-int-conversion -DHAVE_CONFIG_H \
       -I"$V1_SRC" -I"$V1_SRC/H" -I"$V1_SRC/lib" \

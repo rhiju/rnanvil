@@ -20,6 +20,7 @@ import re
 from pathlib import Path
 
 WEB_DIR = Path(__file__).resolve().parent
+REPO_ROOT = WEB_DIR.parent
 
 BOOTSTRAP_JS = r"""/* RNAnvil Standalone Runtime (zero-fetch, gzip+base64 -> DecompressionStream -> Blob Web Workers) */
 "use strict";
@@ -352,8 +353,34 @@ def esc_style(css: str) -> str:
     return css.replace("</style", "<\\/style").replace("</STYLE", "<\\/STYLE")
 
 
+def inline_licenses(html: str) -> str:
+    """Replace the footer's license links with the full texts.
+
+    A standalone file travels on its own -- emailed, on a USB stick -- so the
+    relative links to LICENSE.txt / THIRD_PARTY_LICENSES.txt that work on the
+    served site resolve to nothing here. MIT (Autokit) and BSD-3
+    (EternaFold/CONTRAfold) both require the notice to accompany the binary, so
+    the texts are embedded instead of linked.
+    """
+    start, end = "<!--LICENSE_TEXT_START-->", "<!--LICENSE_TEXT_END-->"
+    i, j = html.find(start), html.find(end)
+    if i < 0 or j < 0:
+        raise SystemExit("FAIL: license markers missing from index.html")
+    parts = []
+    for title, path in (("RNAnvil", REPO_ROOT / "LICENSE"),
+                        ("Third-party notices", REPO_ROOT / "THIRD_PARTY_LICENSES.md")):
+        if not path.exists():
+            raise SystemExit(f"FAIL: {path} not found; cannot embed notices")
+        text = path.read_text(encoding="utf-8")
+        text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        parts.append(f"      <p class=\"footer-note\"><strong>{title}</strong></p>\n"
+                     f"      <pre>{text}</pre>")
+    return html[:i + len(start)] + "\n" + "\n".join(parts) + "\n      " + html[j:]
+
+
 def build_standalone(out_path: Path) -> None:
     html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    html = inline_licenses(html)
     css = (WEB_DIR / "style.css").read_text(encoding="utf-8")
     presets_js = (WEB_DIR / "presets.js").read_text(encoding="utf-8")
     lib_path = WEB_DIR / "library.js"

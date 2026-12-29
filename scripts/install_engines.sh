@@ -104,9 +104,16 @@ echo "Engines  : $ENGINES"
 echo "Build dir: $BUILD_DIR"
 echo "Jobs     : $JOBS"
 
+has_pf_inverse() {
+  [ -f "$1" ] && nm -g "$1" | awk '
+    / T _?pf_fold$/ {pf=1}
+    / T _?inverse_fold$/ {inv=1}
+    END {exit !(pf && inv)}'
+}
+
 # 1. Patched ViennaRNA 1.8.5 (libRNA_eterna.so)
 if has_engine v1; then
-  if [ -f "$PREFIX/libRNA_eterna.so" ] && nm -g "$PREFIX/libRNA_eterna.so" | grep -E " T _?pf_fold$" >/dev/null; then
+  if has_pf_inverse "$PREFIX/libRNA_eterna.so"; then
     echo "[v1] Already installed: $PREFIX/libRNA_eterna.so"
   else
     echo "[v1] Building patched ViennaRNA 1.8.5 -> $PREFIX/libRNA_eterna.so"
@@ -121,7 +128,7 @@ if has_engine v1; then
       CFLAGS='-O3 -fPIC -w -fcommon -fgnu89-inline -std=gnu89'
     gcc -O3 -fPIC -w -fcommon -fgnu89-inline -std=gnu89 -shared "$NOUNDEF" \
       -DHAVE_CONFIG_H -I. -IH -Ilib \
-      lib/fold.c lib/part_func.c lib/params.c lib/energy_par.c lib/utils.c lib/fold_vars.c lib/read_epars.c \
+      lib/fold.c lib/inverse.c lib/part_func.c lib/params.c lib/energy_par.c lib/utils.c lib/fold_vars.c lib/read_epars.c \
       -lm -o "$PREFIX/libRNA_eterna.so"
   fi
 fi
@@ -153,7 +160,7 @@ fi
 
 # 3. ViennaRNA 2.4.18 soft-constraint aptamer driver (vienna2_site)
 if has_engine v2site; then
-  if [ -x "$PREFIX/vienna2_site" ] && [ -f "$PREFIX/libRNA_pf249.so" ]; then
+  if [ -x "$PREFIX/vienna2_site" ] && has_pf_inverse "$PREFIX/libRNA_pf249.so"; then
     echo "[v2site] Already installed: $PREFIX/vienna2_site"
   else
     # 2.4.9, not 2.4.18: eterna-validator/engines/README.md records that 2.4.18
@@ -179,10 +186,10 @@ if has_engine v2site; then
     chmod +x "$PREFIX/vienna2_site"
     # Pull the legacy PF entry points from the same PIC archive as the
     # aptamer helper. The MFE library stays at 2.1.9.
-    pf_symbol=pf_fold
-    if [ "$(uname -s)" = Darwin ]; then pf_symbol=_pf_fold; fi
+    symbol_prefix=""
+    if [ "$(uname -s)" = Darwin ]; then symbol_prefix=_; fi
     # shellcheck disable=SC2086
-    gcc -shared "$NOUNDEF" "-Wl,-u,$pf_symbol" src/ViennaRNA/.libs/libRNA.a \
+    gcc -shared "$NOUNDEF" "-Wl,-u,${symbol_prefix}pf_fold" "-Wl,-u,${symbol_prefix}inverse_fold" src/ViennaRNA/.libs/libRNA.a \
       -lm "$CXXLIB" -lpthread $OPENMP_LD -o "$PREFIX/libRNA_pf249.so"
   fi
 fi

@@ -1,7 +1,7 @@
 /* RNAnvil Web Worker: manages rnanvil.wasm (V1/EF/EFTK/LFE) and lazy rnanvil_v2.wasm (Vienna2). */
 "use strict";
 
-const ASSET_VER = "2.3.0-v1.2-omni";
+const ASSET_VER = "2.4.0-v1.3-omni";
 
 let modV1 = null;
 let modV2 = null;

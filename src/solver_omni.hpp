@@ -19,8 +19,12 @@
 #include "solver_p100b.hpp"
 #include "solver_f.hpp"
 #include "solver_hairpin_grow.hpp"
+#include "solver_inv_ab.hpp"
+#include "solver_inv_c.hpp"
 #include "solver_inv_de.hpp"
+#include "solver_long_splice.hpp"
 #include "solver_motif_clamp.hpp"
+#include "solver_p94_p100a.hpp"
 #include "solver_switch_polish.hpp"
 #include "solver_switch_r6.hpp"
 #include "solver_cegar_lns.hpp"
@@ -82,6 +86,17 @@ inline void solve_primary_worker(const Puzzle& pz, const TargetGraph& g, EngineH
                 ef_adjoint_omni::solve_ef_adjoint_worker(pz, g, hub, deadline, stop_flag, worker_id, seed, out, init_seqs, 1, out.evals);
                 return;
             }
+            // Worker lane 3: crossing-helix pre-orientation (pk_13191723) -> ThreshKnot posterior search
+            double pko_budget = std::min(6.0, rem * 0.45);
+            emit_wasm_progress(out.evals, out.bp, out.gap, now, "pko_init", out.seq, true);
+            long_splice::solve_pk_orient(pz, g, hub, now + pko_budget, stop_flag, worker_id, seed, out, init_seqs, polish_only);
+            if (out.solved || stop_flag.load() || now_sec() >= deadline - 0.1) return;
+        } else {
+            // L > 800 in WASM (where ef_adjoint is disabled): lead with crossing-helix orientation
+            double pko_budget = std::min(6.0, (deadline - now_sec()) * 0.45);
+            emit_wasm_progress(out.evals, out.bp, out.gap, now_sec(), "pko_init", out.seq, true);
+            long_splice::solve_pk_orient(pz, g, hub, now_sec() + pko_budget, stop_flag, worker_id, seed, out, init_seqs, polish_only);
+            if (out.solved || stop_flag.load() || now_sec() >= deadline - 0.1) return;
         }
 #endif
         solve_tk_worker(pz, g, hub, deadline, stop_flag, worker_id, seed, out);
@@ -123,15 +138,20 @@ inline void solve_primary_worker(const Puzzle& pz, const TargetGraph& g, EngineH
             out.seq = p1_out.seq; out.bp = p1_out.bp; out.gap = p1_out.gap; out.reasons = p1_out.reasons;
         }
         // Phase 2 (remaining ~85% budget): alternate between v2_8710065 decoy-guided helix/ILS
-        // (sw_omni, preserved on lanes 0/1/3 incl. 16666893 s=1/s=3) and r6_7285611 conserved-stack
-        // joint loop/BFS/crossover (sw_r6, on lane 2 & long-run lane 0 when seed!=0).
+        // (sw_omni, preserved on seed=0/w=0 and lanes 1/3 incl. 16666893 s=1/s=3), r6_7285611
+        // conserved-stack joint loop/BFS/crossover (sw_r6 on lane 2), and r2_lowlyworm
+        // FragmentDesigner (solve_fragment_switch on non-zero lane 0 / Wave 2).
         if (now_sec() < deadline - 0.1 && !stop_flag.load()) {
             unsigned lk = static_cast<unsigned>(seed + worker_id);
-            bool use_r6 = ((lk & 3u) == 2u) || ((lk & 3u) == 0u && !(seed == 0 && worker_id == 0) && rem >= 12.0);
+            bool use_r6 = ((lk & 3u) == 2u);
+            bool use_frag = ((lk & 3u) == 0u && !(seed == 0 && worker_id == 0) && rem >= 8.0);
             std::vector<std::string> sw_seeds = init_seqs;
             if (!out.seq.empty() && (sw_seeds.empty() || sw_seeds[0] != out.seq)) sw_seeds.insert(sw_seeds.begin(), out.seq);
             SolveOutcome sw_out = out;
-            if (use_r6) {
+            if (use_frag) {
+                emit_wasm_progress(out.evals, out.bp, out.gap, now, "fsw_init", out.seq, true);
+                long_splice::solve_fragment_switch(pz, g, hub, deadline, stop_flag, worker_id, seed + worker_id * 17, sw_out, sw_seeds, false);
+            } else if (use_r6) {
                 emit_wasm_progress(out.evals, out.bp, out.gap, now, "sw_r6_init", out.seq, true);
                 sw_r6::solve_switch_r6(pz, g, hub, deadline, stop_flag, worker_id, seed + worker_id * 17, sw_out, sw_seeds, false);
             } else {
@@ -213,12 +233,27 @@ inline void solve_primary_worker(const Puzzle& pz, const TargetGraph& g, EngineH
         }
     }
 #endif
-    // Cold/warm bottom-up hairpin-growth primary lane on Vienna / Vienna2 (lane 4 of 8)
+    // Cold/warm bottom-up hairpin-growth (L < 220) or long-strand cut-and-splice (L >= 220) primary lane on Vienna / Vienna2 (lane 4 of 8)
     if (!is_switch && (pz.folder == "Vienna" || pz.folder == "Vienna2") && !polish_only &&
-        rem >= 4.0 && !(seed == 0 && worker_id == 0) && ((static_cast<unsigned>(seed + worker_id) & 7u) == 4u)) {
-        emit_wasm_progress(out.evals, out.bp, out.gap, now, "hg_init", out.seq, true);
-        hairpin_grow::solve_hairpin_grow(pz, g, hub, deadline, stop_flag, worker_id, seed, out, init_seqs, false);
-        return;
+        rem >= 4.0 && !(seed == 0 && worker_id == 0)) {
+        unsigned lk = static_cast<unsigned>(seed + worker_id);
+        if ((lk & 7u) == 4u) {
+            if (pz.n >= 220) {
+                emit_wasm_progress(out.evals, out.bp, out.gap, now, "cs_init", out.seq, true);
+                long_splice::solve_cut_splice(pz, g, hub, deadline, stop_flag, worker_id, seed, out, init_seqs, false);
+            } else {
+                emit_wasm_progress(out.evals, out.bp, out.gap, now, "hg_init", out.seq, true);
+                hairpin_grow::solve_hairpin_grow(pz, g, hub, deadline, stop_flag, worker_id, seed, out, init_seqs, false);
+            }
+            return;
+        }
+        // Ultra-low-GC (GC <= 1) omit-G opening boost on lane 6
+        if ((lk & 7u) == 6u && pz.con.max_gc >= 0 && pz.con.max_gc <= 1 && rem >= 6.0) {
+            double au_budget = std::min(4.0, rem * 0.28);
+            emit_wasm_progress(out.evals, out.bp, out.gap, now, "aulow_init", out.seq, true);
+            p94_100a::solve_au_lowgc(pz, g, hub, now + au_budget, stop_flag, worker_id, seed, out, init_seqs, false);
+            if (out.solved || stop_flag.load() || now_sec() >= deadline - 0.1) return;
+        }
     }
     // Phase 1: fast core RNAnvil v2.1 + u1 polisher (50% budget, or 100% if polish_only / short budget)
     double p1_budget = (polish_only || rem < 4.0) ? rem : std::min(rem * 0.40, 12.0);
@@ -341,26 +376,34 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
         bool can_boltz = (pz.n <= 800 && hub.v1.has_partition() &&
                           (pz.states[0].type == "single" || pz.states[0].fold_version >= 2));
         bool small_clamp = (pz.n <= 120);
+        bool low_gc = (pz.con.max_gc >= 0 && pz.con.max_gc <= 1);
         switch (lane_key & 7u) {
             case 0: run_pair(p100b::solve_p100b, "p100b_init", cegar_lns::solve_p99_cegar, "p99_init"); break;
             case 1: run_pair(hairpin_grow::solve_hairpin_grow, "hg_init", p97::solve_p97, "p97_init"); break;
             case 2:
                 if (small_clamp) run_pair(motif_clamp::solve_motif_clamp, "mclamp_init", solver_f::solve_solver_f, "sf_init");
-                else run_pair(cegar_lns::solve_p99_cegar, "p99_init", solver_f::solve_solver_f, "sf_init");
+                else run_pair(p94_100a::solve_p100a, "p100a_init", solver_f::solve_solver_f, "sf_init");
                 break;
             case 3:
                 if (can_boltz) run_pair(inv_de::solve_solver_e_linkage, "inve_init", boltz_v1::solve_boltz_v1, "boltz_v1_init");
-                else run_pair(inv_de::solve_solver_e_linkage, "inve_init", p100b::solve_p100b, "p100b_init");
+                else run_pair(inv_de::solve_solver_e_linkage, "inve_init", inv_ab::solve_solver_a_factors, "inva_init");
                 break;
-            case 4: run_pair(p100b::solve_p100b, "p100b_init", inv_de::solve_solver_d_full, "invd_init"); break;
-            case 5: run_pair(p97::solve_p97, "p97_init", cegar_lns::solve_motif_cegar, "cegar_init"); break;
+            case 4: run_pair(inv_c::solve_solver_c_full, "invc_init", inv_de::solve_solver_d_full, "invd_init"); break;
+            case 5: run_pair(p97::solve_p97, "p97_init", inv_ab::solve_solver_a_factors, "inva_init"); break;
             case 6:
-                if (small_clamp) run_pair(inv_de::solve_solver_d_full, "invd_init", motif_clamp::solve_motif_clamp, "mclamp_init");
-                else run_pair(inv_de::solve_solver_d_full, "invd_init", solver_f::solve_solver_f, "sf_init");
+                if (small_clamp) run_pair(p94_100a::solve_p100a, "p100a_init", inv_ab::solve_solver_b_pyramid, "invb_init");
+                else run_pair(p94_100a::solve_p100a, "p100a_init", p94_100a::solve_p94, "p94_init");
                 break;
             default:
-                if (can_boltz) run_pair(boltz_v1::solve_boltz_v1, "boltz_v1_init", hairpin_grow::solve_hairpin_grow, "hg_init");
-                else run_pair(cegar_lns::solve_p99_cegar, "p99_init", hairpin_grow::solve_hairpin_grow, "hg_init");
+                if (low_gc) {
+                    if (pz.n >= 200) run_pair(p94_100a::solve_au_lowgc, "aulow_init", long_splice::solve_cut_splice, "cs_init");
+                    else run_pair(p94_100a::solve_au_lowgc, "aulow_init", hairpin_grow::solve_hairpin_grow, "hg_init");
+                } else if (can_boltz) {
+                    if (pz.n >= 200) run_pair(boltz_v1::solve_boltz_v1, "boltz_v1_init", long_splice::solve_cut_splice, "cs_init");
+                    else run_pair(boltz_v1::solve_boltz_v1, "boltz_v1_init", hairpin_grow::solve_hairpin_grow, "hg_init");
+                } else {
+                    run_pair(cegar_lns::solve_motif_cegar, "cegar_init", hairpin_grow::solve_hairpin_grow, "hg_init");
+                }
                 break;
         }
 #endif
@@ -371,6 +414,7 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
 #ifndef RNANVIL_WASM_V1
         bool can_boltz = (pz.n <= 800 && pz.states[0].type == "single" && hub.v2.has_partition());
         bool small_clamp = (pz.n <= 120);
+        bool low_gc = (pz.con.max_gc >= 0 && pz.con.max_gc <= 1);
         switch (lane_key & 7u) {
             case 0: run_pair(p100b::solve_p100b, "p100b_init", cegar_lns::solve_motif_cegar, "cegar_init"); break;
             case 1:
@@ -378,18 +422,29 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
                 else run_pair(hairpin_grow::solve_hairpin_grow, "hg_init", solver_f::solve_solver_f, "sf_init");
                 break;
             case 2: run_pair(inv_de::solve_solver_d_full, "invd_init", cegar_lns::solve_p99_cegar, "p99_init"); break;
-            case 3: run_pair(inv_de::solve_solver_e_linkage, "inve_init", solver_f::solve_solver_f, "sf_init"); break;
-            case 4: run_pair(p100b::solve_p100b, "p100b_init", inv_de::solve_solver_d_full, "invd_init"); break;
+            case 3: run_pair(inv_de::solve_solver_e_linkage, "inve_init", inv_ab::solve_solver_a_factors, "inva_init"); break;
+            case 4: run_pair(inv_c::solve_solver_c_full, "invc_init", p94_100a::solve_p100a, "p100a_init"); break;
             case 5:
                 if (can_boltz) {
                     if (small_clamp) run_pair(boltz_v2::solve_boltz_v2, "boltz_v2_init", motif_clamp::solve_motif_clamp, "mclamp_init");
-                    else run_pair(boltz_v2::solve_boltz_v2, "boltz_v2_init", inv_de::solve_solver_d_full, "invd_init");
+                    else run_pair(boltz_v2::solve_boltz_v2, "boltz_v2_init", p94_100a::solve_p94, "p94_init");
                 } else {
                     run_pair(solver_f::solve_solver_f, "sf_init", cegar_lns::solve_motif_cegar, "cegar_init");
                 }
                 break;
-            case 6: run_pair(cegar_lns::solve_p99_cegar, "p99_init", inv_de::solve_solver_e_linkage, "inve_init"); break;
-            default: run_pair(solver_f::solve_solver_f, "sf_init", p100b::solve_p100b, "p100b_init"); break;
+            // p97 supports Vienna2 (solver_p97.hpp supported()) but had no V2 lane.
+            // p100b keeps lanes 0 and 7, so this slot can carry p97 instead.
+            case 6: run_pair(inv_ab::solve_solver_b_pyramid, "invb_init", p97::solve_p97, "p97_init"); break;
+            default:
+                if (low_gc) {
+                    if (pz.n >= 200) run_pair(p94_100a::solve_au_lowgc, "aulow_init", long_splice::solve_cut_splice, "cs_init");
+                    else run_pair(p94_100a::solve_au_lowgc, "aulow_init", hairpin_grow::solve_hairpin_grow, "hg_init");
+                } else if (pz.n >= 200) {
+                    run_pair(solver_f::solve_solver_f, "sf_init", long_splice::solve_cut_splice, "cs_init");
+                } else {
+                    run_pair(solver_f::solve_solver_f, "sf_init", p100b::solve_p100b, "p100b_init");
+                }
+                break;
         }
 #endif
         return;
@@ -397,11 +452,22 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
 
     if (is_ef) {
 #ifndef RNANVIL_WASM_V2
-        switch (lane_key & 3u) {
+        bool low_gc = (pz.con.max_gc >= 0 && pz.con.max_gc <= 1);
+        // Widened from 4 lanes to 8. solver_d and p99_cegar both accept EternaFold
+        // (inv_de::detail::solve and cegar_lns::solve list it) but had no lane, so
+        // four lanes could not reach them at all. Lanes 0-3 are unchanged.
+        switch (lane_key & 7u) {
             case 0: run_pair(ef_polish::solve_ef_fast_polish, "ef_fast_init", ef_construct::solve_ef_construct, "efc_init"); break;
             case 1: run_pair(ef_polish::solve_ef_fast_polish, "ef_fast_init", cegar_lns::solve_motif_cegar, "cegar_init"); break;
-            case 2: run_pair(ef_polish::solve_ef_sa_bp1, "ef_sa_init", inv_de::solve_solver_e_linkage, "inve_init"); break;
-            default: run_pair(ef_polish::solve_ef_fast_polish, "ef_fast_init", p100b::solve_p100b, "p100b_init"); break;
+            case 2:
+                if (low_gc) run_pair(p94_100a::solve_au_lowgc, "aulow_init", inv_de::solve_solver_e_linkage, "inve_init");
+                else run_pair(ef_polish::solve_ef_sa_bp1, "ef_sa_init", inv_ab::solve_solver_a_factors, "inva_init");
+                break;
+            case 3: run_pair(inv_c::solve_solver_c_full, "invc_init", p100b::solve_p100b, "p100b_init"); break;
+            case 4: run_pair(inv_de::solve_solver_d_full, "invd_init", ef_polish::solve_ef_fast_polish, "ef_fast_init"); break;
+            case 5: run_pair(cegar_lns::solve_p99_cegar, "p99_init", ef_construct::solve_ef_construct, "efc_init"); break;
+            case 6: run_pair(ef_polish::solve_ef_sa_bp1, "ef_sa_init", inv_de::solve_solver_d_full, "invd_init"); break;
+            default: run_pair(ef_construct::solve_ef_construct, "efc_init", cegar_lns::solve_p99_cegar, "p99_init"); break;
         }
 #endif
         return;
@@ -409,10 +475,15 @@ inline void solve_omni_worker(const Puzzle& pz, const TargetGraph& g, EngineHub&
 
     if (is_lfe) {
 #ifndef RNANVIL_WASM_V2
-        if ((lane_key & 1u) == 0) {
-            run_pair(ef_construct::solve_ef_construct, "efc_init", ef_polish::solve_ef_fast_polish, "ef_fast_init");
-        } else {
-            run_pair(ef_polish::solve_ef_fast_polish, "ef_fast_init", cegar_lns::solve_motif_cegar, "cegar_init");
+        // Widened from 2 lanes to 4. solver_a, solver_c and solver_d all accept
+        // LinearFoldE (inv_de::detail::solve), and p100b reaches it through
+        // p97::supported(pz,hub,/*ef=*/true), but two lanes could not reach any of
+        // them. Lanes 0 and 1 are unchanged.
+        switch (lane_key & 3u) {
+            case 0: run_pair(ef_construct::solve_ef_construct, "efc_init", ef_polish::solve_ef_fast_polish, "ef_fast_init"); break;
+            case 1: run_pair(ef_polish::solve_ef_fast_polish, "ef_fast_init", cegar_lns::solve_motif_cegar, "cegar_init"); break;
+            case 2: run_pair(inv_c::solve_solver_c_full, "invc_init", p100b::solve_p100b, "p100b_init"); break;
+            default: run_pair(inv_de::solve_solver_d_full, "invd_init", inv_ab::solve_solver_a_factors, "inva_init"); break;
         }
 #endif
         return;

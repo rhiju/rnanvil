@@ -3,6 +3,8 @@
 #include "puzzle.hpp"
 #include "validator.hpp"
 #include <cmath>
+#include <cctype>
+#include <type_traits>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -27,10 +29,128 @@ extern int fold_constrained;
 
 namespace rnanvil {
 
+// The V2 PF library owns a different copy of every global from the MFE
+// library. Bind the entire inverse API from a single handle in both engines.
+namespace inverse_detail {
+#if defined(RNANVIL_WASM_V1) || defined(RNANVIL_WASM_V2)
+extern "C" {
+float inverse_fold(char*, char*);
+extern int give_up, inv_verbose, dangles, fold_constrained, noLonelyPairs;
+extern int noGU, no_closingGU, do_backtrack, energy_set, cut_point, eos_debug;
+extern char backtrack_type, *symbolset, *nonstandards;
+extern float final_cost;
+extern double temperature;
+extern unsigned short xsubi[3];
+}
+#endif
+
+template<class T> struct Scoped {
+    T* ptr;
+    T saved;
+    Scoped(T* p, T value) : ptr(p), saved(*p) { *p = value; }
+    ~Scoped() { *ptr = saved; }
+};
+
+struct Api {
+    float (*call)(char*,char*) = nullptr;
+    int *quit, *verbose, *dang, *constrained, *lonely, *gu, *closing, *bt, *set, *cut, *debug;
+    char *type, **alphabet, **extra;
+    float* cost;
+    double* temp;
+    unsigned short* random_state;
+
+#if defined(RNANVIL_WASM_V1) || defined(RNANVIL_WASM_V2)
+    void link() {
+        *this = {inverse_fold, &give_up, &inv_verbose, &dangles, &fold_constrained,
+                 &noLonelyPairs, &noGU, &no_closingGU, &do_backtrack, &energy_set,
+                 &cut_point, &eos_debug, &backtrack_type, &symbolset, &nonstandards,
+                 &final_cost, &temperature, xsubi};
+    }
+#elif !defined(__EMSCRIPTEN__)
+    void load(void* lib) {
+        Api a{};
+        auto bind = [lib](auto& ptr, const char* name) {
+            ptr = reinterpret_cast<std::remove_reference_t<decltype(ptr)>>(dlsym(lib,name));
+            return ptr != nullptr;
+        };
+        if (bind(a.call,"inverse_fold") && bind(a.quit,"give_up") && bind(a.verbose,"inv_verbose") &&
+            bind(a.dang,"dangles") && bind(a.constrained,"fold_constrained") &&
+            (bind(a.lonely,"noLonelyPairs") || bind(a.lonely,"noLP")) && bind(a.gu,"noGU") &&
+            bind(a.closing,"no_closingGU") && bind(a.bt,"do_backtrack") && bind(a.set,"energy_set") &&
+            bind(a.cut,"cut_point") && bind(a.debug,"eos_debug") && bind(a.type,"backtrack_type") &&
+            bind(a.alphabet,"symbolset") && bind(a.extra,"nonstandards") && bind(a.cost,"final_cost") &&
+            bind(a.temp,"temperature") && bind(a.random_state,"xsubi")) *this = a;
+    }
+#endif
+
+    // Both legacy implementations use isupper() to select MUTABLE bases.
+    // Their paired move tests only the right endpoint and writes both.
+    // Canonicalize half-locked pairs and pin both ends for the walk.
+    static bool prepare(std::string& s, const std::string& target) {
+        if (s.empty() || s.size() > 120 || s.size() != target.size() ||
+            s.find_first_not_of("ACGUacgu") != std::string::npos) return false;
+        int stack[120], depth = 0;
+        for (int i = 0; i < int(s.size()); ++i) {
+            s[i] = std::islower(s[i]) ? std::toupper(s[i]) : std::tolower(s[i]);
+            if (target[i] == '.') continue;
+            if (target[i] == '(') { stack[depth++] = i; continue; }
+            if (target[i] != ')' || !depth) return false;
+            int j = stack[--depth];
+            if (i-j < 4) return false;
+            if (std::isupper(s[i]) && std::isupper(s[j])) continue;
+            if (!is_canonical(std::toupper(s[i]),std::toupper(s[j]))) {
+                if (std::islower(s[i]) && std::islower(s[j])) return false;
+                int k = std::isupper(s[i]) ? i : j;
+                char base = s[k == i ? j : i];
+                s[k] = base == 'a' ? 'u' : base == 'u' ? 'a' : base == 'g' ? 'c' : 'g';
+            }
+            s[i] = std::tolower(s[i]);
+            s[j] = std::tolower(s[j]);
+        }
+        return depth == 0;
+    }
+
+    bool run(int mode, const std::string& start, std::string target,
+             std::string& out, double& dist, int tries) const {
+        std::string input = start;
+        if (!call || tries < 1 || !prepare(input,target)) return false;
+        char bases[21] = "AUGC";
+        Scoped<int> q(quit,1), v(verbose,0), d(dang,mode), c(constrained,0), lp(lonely,0),
+                    g(gu,0), cg(closing,0), b(bt,1), e(set,0), cp(cut,-1), dbg(debug,-1);
+        Scoped<char> t(type,'F');
+        Scoped<char*> a(alphabet,bases), ns(extra,nullptr);
+        Scoped<double> temp_guard(temp,37.);
+        Scoped<float> f(cost,0);
+        Scoped<unsigned short> r0(random_state,random_state[0]), r1(random_state+1,random_state[1]),
+                               r2(random_state+2,random_state[2]);
+        std::string best;
+        double score = 1e30;
+        for (int k = 0; k < std::min(tries,8) && score > 0; ++k) {
+            auto trial = input;
+            double value = call(trial.data(),target.data());
+            if (!std::isfinite(value) || value < 0 || value >= score ||
+                trial.find_first_not_of("ACGUacgu") != std::string::npos) continue;
+            bool ok = true;
+            for (size_t i = 0; i < start.size(); ++i) {
+                trial[i] = std::toupper(trial[i]);
+                if (std::isupper(start[i]) && trial[i] != start[i]) ok = false;
+            }
+            if (ok) { best = std::move(trial); score = value; }
+        }
+        if (best.empty()) return false;
+        out = std::move(best);
+        dist = score;
+        return true;
+    }
+};
+} // namespace inverse_detail
+
+
 // In-process dlopen(RTLD_LOCAL) binding to patched ViennaRNA 1.8.5 (libRNA_eterna.so)
 // Matches EternaJS / validator: dangles = 1, temperature = 37.0 C.
 class Vienna1Engine {
     PartitionFunctions pf;
+    inverse_detail::Api inv{};
     void* handle = nullptr;
     using fn_fold = float (*)(const char*, char*);
     using fn_fold_site = float (*)(const char*, char*, int, int, int, int, int);
@@ -64,6 +184,7 @@ public:
     bool init(const std::string& so_path) {
 #if defined(RNANVIL_WASM_V1)
         (void)so_path;
+        inv.link();
         pf = {::pf_fold, ::init_pf_fold, ::free_pf_arrays, &::pf_scale, &::pr, nullptr};
         p_fold = &::fold;
         p_fold_site = &::fold_with_binding_site;
@@ -89,6 +210,7 @@ public:
         handle = dlopen(so_path.c_str(), RTLD_LOCAL | RTLD_NOW);
         if (!handle) return false;
         pf.load(handle);
+        inv.load(handle);
         p_fold = reinterpret_cast<fn_fold>(dlsym(handle, "fold"));
         p_fold_site = reinterpret_cast<fn_fold_site>(dlsym(handle, "fold_with_binding_site"));
         p_energy = reinterpret_cast<fn_energy>(dlsym(handle, "energy_of_struct"));
@@ -136,6 +258,19 @@ public:
         double energy = p_energy(seq.c_str(), st.c_str());
         *p_dangles = 1;
         return energy;
+    }
+
+    bool has_inverse() const { return available && inv.call; }
+
+    // Public convention: uppercase locks, lowercase mutable. A successful
+    // call yields a proposal. Only full evaluation can certify a solution.
+    bool inverse_fold(const std::string& start_seq, const std::string& target,
+                      std::string& out_seq, double& out_dist, int max_tries = 1) {
+        std::lock_guard<std::mutex> lk(mu);
+        if (!has_inverse()) return false;
+        bool ok = inv.run(1,start_seq,target,out_seq,out_dist,max_tries);
+        reset_globals();
+        return ok;
     }
 
     bool has_partition() const {

@@ -50,7 +50,8 @@ static std::string result_to_json(const Puzzle& pz, const SolveOutcome& out) {
 }
 
 static SolveOutcome solve_one(const Puzzle& pz, EngineHub& hub, double seconds, int threads, int seed,
-                              const std::vector<std::string>& init_seqs = {}, bool polish_only = false) {
+                              const std::vector<std::string>& init_seqs = {}, bool polish_only = false,
+                              int relay_waves = 1) {
     SolveOutcome out;
     double t0 = now_sec();
     if (!pz.valid) {
@@ -67,35 +68,56 @@ static SolveOutcome solve_one(const Puzzle& pz, EngineHub& hub, double seconds, 
     }
     TargetGraph g = TargetGraph::build(pz);
     double deadline = t0 + seconds;
-    std::atomic<bool> stop_flag(false);
+    int waves = (pz.folder == "NuPACK" || seconds < 8.0) ? 1 : std::max(1, relay_waves);
+    std::vector<std::string> cur_seeds = init_seqs;
 
-    if (pz.folder == "NuPACK") {
-        solve_nupack(pz, g, hub, deadline, stop_flag, seed, out,
-                     init_seqs.empty() ? std::string() : init_seqs[0], polish_only);
-    } else {
-        int nt = std::max(1, threads);
-        if (nt == 1) {
-            solve_omni_worker(pz, g, hub, deadline, stop_flag, 0, seed, out, init_seqs, polish_only);
+    for (int wave = 0; wave < waves && !out.solved && now_sec() < deadline - 0.1; ++wave) {
+        double rem = deadline - now_sec();
+        double wave_dl = (wave + 1 == waves) ? deadline : (now_sec() + rem / (waves - wave));
+        int wave_seed = seed + wave * std::max(1, threads);
+        std::atomic<bool> stop_flag(false);
+        SolveOutcome wout;
+
+        if (pz.folder == "NuPACK") {
+            solve_nupack(pz, g, hub, wave_dl, stop_flag, wave_seed, wout,
+                         cur_seeds.empty() ? std::string() : cur_seeds[0], polish_only);
         } else {
-            std::vector<SolveOutcome> outs(nt);
-            const std::vector<std::string> empty_seeds;
-            #pragma omp parallel for num_threads(nt)
-            for (int w = 0; w < nt; ++w) {
-                solve_omni_worker(pz, g, hub, deadline, stop_flag, w, seed, outs[w],
-                                  (w == 0 ? init_seqs : empty_seeds), (w == 0 ? polish_only : false));
-            }
-            for (int w = 0; w < nt; ++w) {
-                out.evals += outs[w].evals;
-                if (outs[w].solved && !out.solved) {
-                    int ev = out.evals;
-                    out = outs[w];
-                    out.evals = ev;
-                } else if (!out.solved && (out.seq.empty() || outs[w].bp < out.bp || (outs[w].bp == out.bp && outs[w].gap < out.gap))) {
-                    int ev = out.evals;
-                    out = outs[w];
-                    out.evals = ev;
+            int nt = std::max(1, threads);
+            if (nt == 1) {
+                solve_omni_worker(pz, g, hub, wave_dl, stop_flag, 0, wave_seed, wout, cur_seeds, polish_only);
+            } else {
+                std::vector<SolveOutcome> outs(nt);
+                const std::vector<std::string> empty_seeds;
+                #pragma omp parallel for num_threads(nt)
+                for (int w = 0; w < nt; ++w) {
+                    solve_omni_worker(pz, g, hub, wave_dl, stop_flag, w, wave_seed, outs[w],
+                                      (w == 0 || wave > 0 ? cur_seeds : empty_seeds), (w == 0 ? polish_only : false));
+                }
+                for (int w = 0; w < nt; ++w) {
+                    wout.evals += outs[w].evals;
+                    if (outs[w].solved && !wout.solved) {
+                        int ev = wout.evals;
+                        wout = outs[w];
+                        wout.evals = ev;
+                    } else if (!wout.solved && (wout.seq.empty() || outs[w].bp < wout.bp || (outs[w].bp == wout.bp && outs[w].gap < wout.gap))) {
+                        int ev = wout.evals;
+                        wout = outs[w];
+                        wout.evals = ev;
+                    }
                 }
             }
+        }
+        out.evals += wout.evals;
+        if (wout.solved || out.seq.empty() ||
+            (!wout.seq.empty() && std::tie(wout.bp, wout.gap) < std::tie(out.bp, out.gap))) {
+            int ev = out.evals;
+            out = wout;
+            out.evals = ev;
+        }
+        if (!out.solved && !out.seq.empty() &&
+            std::find(cur_seeds.begin(), cur_seeds.end(), out.seq) == cur_seeds.end()) {
+            cur_seeds.insert(cur_seeds.begin(), out.seq);
+            if (cur_seeds.size() > 6) cur_seeds.resize(6);
         }
     }
     out.elapsed_s = now_sec() - t0;
@@ -127,14 +149,14 @@ static std::map<std::string, std::vector<std::string>> load_init_tsv(const std::
 
 static void usage() {
     std::cerr << "Usage: rnanvil --csv FILE [--out FILE] [--seconds S] [--jobs N] [--threads T]\n"
-              << "               [--seed K] [--ids ID1,ID2,...] [--eval-only --seq SEQ]\n"
+              << "               [--seed K] [--relay W] [--ids ID1,ID2,...] [--eval-only --seq SEQ]\n"
               << "               [--init-seq SEQ] [--init-tsv FILE] [--polish-only]\n";
 }
 
 int main(int argc, char** argv) {
     std::string csv_path, out_path, ids_arg, seq_arg, init_seq_arg, init_tsv_arg;
     double seconds = 15.0;
-    int jobs = 1, threads = 1, seed = 0;
+    int jobs = 1, threads = 1, seed = 0, relay_waves = 1;
     bool eval_only = false, polish_only = false;
 
     for (int i = 1; i < argc; ++i) {
@@ -149,6 +171,7 @@ int main(int argc, char** argv) {
         else if (a == "--jobs") jobs = std::max(1, std::stoi(next()));
         else if (a == "--threads") threads = std::max(1, std::stoi(next()));
         else if (a == "--seed") seed = std::stoi(next());
+        else if (a == "--relay") relay_waves = std::max(1, std::stoi(next()));
         else if (a == "--ids") ids_arg = next();
         else if (a == "--seq") seq_arg = next();
         else if (a == "--init-seq") init_seq_arg = next();
@@ -238,7 +261,7 @@ int main(int argc, char** argv) {
         std::ostream* os = &std::cout;
         if (!out_path.empty()) { fout.open(out_path); os = &fout; }
         for (const auto& pz : puzzles) {
-            auto res = solve_one(pz, hub, seconds, threads, seed, init_for(pz.id), polish_only);
+            auto res = solve_one(pz, hub, seconds, threads, seed, init_for(pz.id), polish_only, relay_waves);
             (*os) << result_to_json(pz, res) << "\n" << std::flush;
         }
         return 0;
@@ -258,7 +281,7 @@ int main(int argc, char** argv) {
             pid_t pid = fork();
             if (pid == 0) {
                 hub.reset_after_fork();
-                auto res = solve_one(puzzles[cur_i], hub, seconds, threads, seed, init_for(puzzles[cur_i].id), polish_only);
+                auto res = solve_one(puzzles[cur_i], hub, seconds, threads, seed, init_for(puzzles[cur_i].id), polish_only, relay_waves);
                 std::string pfile = tmp_dir + "/" + std::to_string(cur_i) + ".json";
                 std::ofstream pf(pfile);
                 pf << result_to_json(puzzles[cur_i], res) << "\n";

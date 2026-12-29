@@ -1,5 +1,5 @@
 #pragma once
-#include "ensemble.hpp"
+#include "engine_v1.hpp"  // shared inverse_detail::Api
 #include "puzzle.hpp"
 #include "validator.hpp"
 #include <cmath>
@@ -47,6 +47,7 @@ namespace rnanvil {
 // Matches EternaJS / validator: dangles = 2, temperature = 37.0 C.
 class Vienna2Engine {
     PartitionFunctions pf;
+    inverse_detail::Api inv{};
     void* handle = nullptr;
     using fn_fold = float (*)(const char*, char*);
     using fn_energy = float (*)(const char*, const char*, int);
@@ -147,6 +148,7 @@ public:
             return;
         }
         pf_handle = lib;
+        inv.load(lib);
         pf = api;
     }
 #endif
@@ -162,6 +164,7 @@ public:
 #if defined(RNANVIL_WASM_V2)
         (void)so_path; (void)v2_site_path;
         site_available = true;   // linked in, no subprocess needed
+        inv.link();
         pf = {::pf_fold, nullptr, ::free_pf_arrays, &::pf_scale, nullptr, ::export_bppm};
         p_fold = &::fold;
         p_energy = &::energy_of_structure;
@@ -191,6 +194,7 @@ public:
         handle = dlopen(so_path.c_str(), RTLD_LOCAL | RTLD_NOW);
         if (!handle) return false;
         pf.load(handle);
+        inv.load(handle);
         p_fold = reinterpret_cast<fn_fold>(dlsym(handle, "fold"));
         p_energy = reinterpret_cast<fn_energy>(dlsym(handle, "energy_of_structure"));
         p_energy_pt = reinterpret_cast<fn_energy_pt>(dlsym(handle, "energy_of_struct_pt"));
@@ -235,6 +239,19 @@ public:
                 stack_table[b][a] = static_cast<int>(std::llround((e2 - e_hp) * 100.0));
             }
         }
+    }
+
+    bool has_inverse() const { return available && inv.call; }
+
+    // Public convention: uppercase locks, lowercase mutable. A successful
+    // call yields a proposal. Only full evaluation can certify a solution.
+    bool inverse_fold(const std::string& start_seq, const std::string& target,
+                      std::string& out_seq, double& out_dist, int max_tries = 1) {
+        std::lock_guard<std::mutex> lk(mu);
+        if (!has_inverse()) return false;
+        bool ok = inv.run(2,start_seq,target,out_seq,out_dist,max_tries);
+        reset_globals();
+        return ok;
     }
 
     bool has_partition() const {

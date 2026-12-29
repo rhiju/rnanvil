@@ -22,3 +22,7 @@ web/build_tmp/
 # Keep compiled WASM bundle tracked for GitHub Pages (rnanvil.github.io)
 !web/wasm/*.js
 !web/wasm/*.wasm
+
+# staged at deploy time by .github/workflows/pages.yml
+web/LICENSE.txt
+web/THIRD_PARTY_LICENSES.txt

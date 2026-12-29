@@ -26,6 +26,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      # Only web/ is uploaded, so the repository-root license files would never
+      # reach the served site. MIT (Autokit) and BSD-3 (EternaFold/CONTRAfold)
+      # both require the notice to accompany the distribution, and the footer's
+      # "Licenses & notices" block links to these two paths.
+      - name: Stage license notices into the published directory
+        run: |
+          set -euo pipefail
+          cp LICENSE web/LICENSE.txt
+          cp THIRD_PARTY_LICENSES.md web/THIRD_PARTY_LICENSES.txt
+          test -s web/LICENSE.txt
+          test -s web/THIRD_PARTY_LICENSES.txt
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web

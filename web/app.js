@@ -33,7 +33,7 @@
       $("mStage").textContent = stageShown;
     }, wait);
   }
-  const ASSET_VER = "2.3.0-v1.2-omni";
+  const ASSET_VER = "2.4.0-v1.3-omni";
 
   function createRNAnvilWorker() {
     if (window.__RNANVIL_STANDALONE__ && typeof window.__RNANVIL_STANDALONE__.createWorker === "function") {
@@ -670,7 +670,7 @@
   // cannot read it. No client-side change fixes this; say so rather than surfacing
   // a bare "Fetch failed", which reads as if the puzzle does not exist.
   const FILE_URL_NOTE = "In Terminal, cd to this folder and run  python3 -m http.server  \u2014 then open http://localhost:8000";
-  const HOSTED_NOTE = "Live loading works only from localhost or eternagame.org; use the built-in library below.";
+  const HOSTED_NOTE = "Live loading works only from localhost, eternagame.org or rhiju.github.io; use the built-in library below.";
   const IS_FILE_URL = location.protocol === "file:";
 
   // Whether the Eterna API will answer *this* page. Mirrors the allowlist in
@@ -686,6 +686,7 @@
   // a host is added there, add it here or the box stays hidden for it.
   const ETERNA_CORS_OK =
     /^https:\/\/((scratch-static)\.)?eterna(game|dev)\.org$/.test(location.origin) ||
+    /^https:\/\/rhiju\.github\.io$/.test(location.origin) ||
     /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.1\.\d+)(:\d+)?$/.test(location.origin);
 
   async function handleEternaFetch() {
@@ -1427,7 +1428,7 @@
         ? "Every puzzle here is built into this page \u2014 no network needed. "
           + "To look up any other puzzle by ID, serve this folder: " + FILE_URL_NOTE
         : "Every puzzle here is built into this page \u2014 no network needed. "
-          + "Live lookup of newer puzzles works when served from localhost or eternagame.org.";
+          + "Live lookup of newer puzzles works when served from localhost, eternagame.org or rhiju.github.io.";
     }
   }
   $("eternaId").onkeydown = (e) => {

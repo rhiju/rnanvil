@@ -874,7 +874,7 @@ th { font-family: var(--sans); font-size: 11px; color: var(--muted); text-transf
       Benchmarks, 26 Dec 2026: 95.27% of the 28k Eterna archive (26,439 / 27,753), 99.48% of multi-state switches (7,819 / 7,860), 0 false positives against the exact validator.
     </p>
     <p>
-      <strong>RNAnvil Omni</strong> — Rhiju Das, Stanford University · Built in C++17 &amp; WebAssembly.
+      <strong><a href="https://github.com/rhiju/rnanvil" target="_blank" rel="noopener noreferrer">RNAnvil Omni</a></strong> — Rhiju Das, Stanford University · Built in C++17 &amp; WebAssembly.
       Full CLI portfolio (<code>rnanvil-omni</code>, including optional local NuPACK 3.0.6, OR-Tools CP-SAT, and Sherlock Slurm workflows) is documented in the repository <code>README.md</code> and <code>AGENTS.md</code>.
     </p>
     <p class="footer-note">
@@ -2039,13 +2039,29 @@ window.RNANVIL_LIB = {
   // cannot read it. No client-side change fixes this; say so rather than surfacing
   // a bare "Fetch failed", which reads as if the puzzle does not exist.
   const FILE_URL_NOTE = "In Terminal, cd to this folder and run  python3 -m http.server  \u2014 then open http://localhost:8000";
+  const HOSTED_NOTE = "Live loading works only from localhost or eternagame.org; use the built-in library below.";
   const IS_FILE_URL = location.protocol === "file:";
+
+  // Whether the Eterna API will answer *this* page. Mirrors the allowlist in
+  // eterna-infra -> assets/config/website/proxy/nginx.conf ($cors_header_origin):
+  //
+  //   "~^https://((scratch-static)\.)?eterna(game|dev)\.org$"
+  //   "~^https?://(localhost|127.0.0.1|192.168.1.\d+)(:\d+)?$"
+  //
+  // Anywhere else gets no Access-Control-Allow-Origin header and the fetch can
+  // only fail, so we hide the control instead of showing one that is dead and
+  // blaming the player's browser for it. file:// sends "Origin: null", which
+  // matches neither, so it is covered too. Keep this in step with that map: if
+  // a host is added there, add it here or the box stays hidden for it.
+  const ETERNA_CORS_OK =
+    /^https:\/\/((scratch-static)\.)?eterna(game|dev)\.org$/.test(location.origin) ||
+    /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.1\.\d+)(:\d+)?$/.test(location.origin);
 
   async function handleEternaFetch() {
     const msg = $("eternaMsg");
     const btn = $("btnFetchEterna");
     const nid = parseEternaRef($("eternaId").value);
-    if (IS_FILE_URL) { msg.textContent = FILE_URL_NOTE; return; }
+    if (!ETERNA_CORS_OK) { msg.textContent = IS_FILE_URL ? FILE_URL_NOTE : HOSTED_NOTE; return; }
     if (!nid) {
       msg.textContent = "Enter a puzzle ID (e.g. 16667375) or an eternagame.org puzzle URL.";
       return;
@@ -2739,17 +2755,22 @@ window.RNANVIL_LIB = {
 
   $("puzzleTitle").oninput = () => updateEternaCredit(null);
   $("btnFetchEterna").onclick = handleEternaFetch;
-  if (IS_FILE_URL) {
-    // A file:// page sends "Origin: null", which Eterna's API will not answer,
-    // so this control can never work here. Hide it rather than show a dead
-    // button - the built-in library below covers puzzle lookup offline.
+  if (!ETERNA_CORS_OK) {
+    // The API will not answer this origin, so the control can never work here.
+    // Hide it rather than show a dead button that fails with an error reading
+    // as though the player's browser were at fault.
     $("btnFetchEterna").disabled = true;
-    $("eternaMsg").textContent = FILE_URL_NOTE;
+    $("eternaMsg").textContent = IS_FILE_URL ? FILE_URL_NOTE : HOSTED_NOTE;
     const ef = $("eternaField");
     if (ef) ef.classList.add("hidden");
     const lm = $("libMsg");
-    if (lm) lm.textContent = "Every puzzle here is built into this page \u2014 no network needed. "
-      + "To look up any other puzzle by ID, serve this folder: " + FILE_URL_NOTE;
+    if (lm) {
+      lm.textContent = IS_FILE_URL
+        ? "Every puzzle here is built into this page \u2014 no network needed. "
+          + "To look up any other puzzle by ID, serve this folder: " + FILE_URL_NOTE
+        : "Every puzzle here is built into this page \u2014 no network needed. "
+          + "Live lookup of newer puzzles works when served from localhost or eternagame.org.";
+    }
   }
   $("eternaId").onkeydown = (e) => {
     if (e.key === "Enter") { e.preventDefault(); handleEternaFetch(); }
